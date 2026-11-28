@@ -10,6 +10,9 @@ from .exporters.splunk_hec import SplunkHECExporter
 
 logger = logging.getLogger("agentguard")
 
+# How long a process waits at exit for queued spans to be exported.
+EXIT_DRAIN_TIMEOUT_S = 5.0
+
 
 class AgentGuardClient:
     """Singleton client: queues span events and flushes to all configured exporters."""
@@ -47,6 +50,13 @@ class AgentGuardClient:
         self.shutdown_event.clear()
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self.worker_thread.start()
+        if not getattr(self, "_atexit_registered", False):
+            # The worker is a daemon thread, so without this a short script exits
+            # with spans still queued and they are silently lost.
+            import atexit
+
+            atexit.register(self.stop_worker, EXIT_DRAIN_TIMEOUT_S)
+            self._atexit_registered = True
 
     def stop_worker(self, timeout: float = 2.0) -> None:
         self.shutdown_event.set()

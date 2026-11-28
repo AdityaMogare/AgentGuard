@@ -1,8 +1,10 @@
 # AgentGuard SDK
 
 ```bash
-pip install agentguard
+pip install "git+https://github.com/AdityaMogare/AgentGuard.git#subdirectory=sdk"
 ```
+
+Not published on PyPI yet. From a clone of the repo: `pip install -e sdk/`.
 
 Instruments multi-agent systems and streams spans to **Splunk HEC** (primary) and an optional **Django** backend mirror.
 

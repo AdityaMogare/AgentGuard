@@ -1,46 +1,110 @@
 # AgentGuard
 
-**Multi-agent AI observability** — instrument agents (tools, retrieval, LLM calls) with a Python SDK; send spans to Splunk HEC, the AgentGuard API/Postgres, or any OpenTelemetry backend; investigate failures with a governed, auditable loop whose explanations are checked against the evidence.
+**Find out *why* your AI agent failed — with an explanation you can check.**
 
-[![PyPI](https://img.shields.io/pypi/v/agentguard)](https://pypi.org/project/agentguard/)
+AgentGuard traces every step of a Python agent (retrieval, LLM calls, tools). When runs start failing, it follows the evidence back to the root cause, writes the explanation as claims that each cite a recorded span, checks every claim automatically, and can propose a fix and prove it by re-running the failure. It runs on your own machine or infrastructure: SQLite/Postgres, Splunk, or any OpenTelemetry backend.
+
+Install the SDK from GitHub (not published on PyPI yet):
 
 ```bash
-pip install agentguard
+pip install "git+https://github.com/AdityaMogare/AgentGuard.git#subdirectory=sdk"
 ```
 
 ## See it in 10 minutes
 
 ```bash
-pip install -r requirements.txt && pip install -e sdk/
+git clone https://github.com/AdityaMogare/AgentGuard.git && cd AgentGuard
+make setup            # creates ./venv with Python >= 3.10 and installs everything (once)
 make demo-step        # guided walkthrough: failure → evidence chain → checked explanation → verified fix
 ```
 
+Docker only, no Python needed: `docker compose run --rm walkthrough` (acts 1–6).
+
 What each act shows: [WALKTHROUGH.md](WALKTHROUGH.md).
+
+## Use it in your own agent
+
+**1. Decorate the steps of your agent.** One decorator per kind of step; nothing else in your code changes.
+
+```python
+import agentguard
+from agentguard import trace_agent, trace_llm, trace_retrieval, trace_tool
+
+agentguard.configure(enable_splunk=False)    # send spans to the AgentGuard backend (localhost:8001)
+
+@trace_retrieval("kb.search")                # records the query and ranked documents
+def search(query, top_k=3):
+    return vector_store.search(query, top_k)  # list of {"doc_id", "version", "score", "text"}
+
+@trace_llm(model="gpt-4o-mini")              # records prompt, completion and which docs were in context
+def answer(prompt, context):
+    return {"completion": call_your_llm(prompt, context), "finish_reason": "stop"}
+
+@trace_tool("crm.issue_refund")              # records inputs, output, errors, latency
+def issue_refund(order_id, days):
+    ...
+
+@trace_agent(agent_name="support_agent")     # one trace per run, the other spans nest under it
+def handle(question):
+    docs = search(question)
+    reply = answer(prompt=question, context=docs)
+    return issue_refund(...)
+```
+
+**2. Start the backend** that stores spans (SQLite by default, Postgres with `DATABASE_URL`), from a clone of this repo:
+
+```bash
+make setup
+cd backend && ../venv/bin/python manage.py migrate && ../venv/bin/python manage.py runserver 8001
+```
+
+**3. Run your agent as usual.** Spans are sent in the background and flushed when the process exits.
+
+**4. Investigate failures** (from the repo root, in another terminal):
+
+```bash
+AGENTGUARD_STORE=postgres venv/bin/python -m seer investigate --agent support_agent --no-hec --report report.html
+open report.html
+```
+
+You get the root cause, every claim with the span it cites and whether it checked out, the evidence chain (tool ← LLM ← retrieval), and a proposed fix when the evidence points at code.
+
+Already using something else? Spans can go to **Splunk** (`SPLUNK_HEC_URL`, `SPLUNK_HEC_TOKEN`, then `AGENTGUARD_STORE=splunk`) or to **Langfuse / Jaeger / Tempo** over OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`), at the same time. Claude can query it through the MCP server (`python mcp_server/server.py`).
+
+## Why AgentGuard (vs Langfuse, LangSmith, Datadog…)
+
+Langfuse, LangSmith and APM tools are good at **showing** you traces: dashboards, prompt management, datasets, LLM-as-judge evals. When something breaks, a person still reads the traces and decides what went wrong — or asks an LLM, which will give a confident answer whether or not it is right.
+
+AgentGuard focuses on the step after that: **explaining the failure in a way you can verify.**
+
+| | Trace viewers (Langfuse, LangSmith, APM) | AgentGuard |
+|---|---|---|
+| Record agent steps | ✅ | ✅ (and can export to them over OTLP) |
+| Root cause | You read the traces | Follows the evidence chain: failing tool ← LLM call ← retrieved documents (with versions) |
+| Explanation | Free text, or none | A list of claims, each citing one span or query result |
+| Is the explanation correct? | LLM-as-judge, if configured | Every claim checked against the evidence it cites, by code, not by another LLM; prose can't mention anything the claims don't establish |
+| Measured accuracy | — | 62/62 planted wrong explanations caught, 10/10 correct ones kept, 5/5 root causes right (`make eval`) |
+| Audit trail | Logs | Hash-chained ledger; editing one word is detected (`seer.verify`) |
+| Fix | — | Targets the code where the failure started, applies it on a branch, re-runs the failure to confirm (5/5 failing → 0/5) |
+| Needs an LLM or SaaS | Usually | No. Deterministic by default; an LLM (Anthropic or OpenAI) can optionally write the prose and is checked like everything else |
+
+**What's new:** explanations as cited, machine-checked claims; root cause traced through retrieval and LLM context, not just the step that threw; a tamper-evident record of the investigation; and fixes that are verified, not just suggested.
+
+**When to use something else (or alongside):** AgentGuard is Python-only, alpha, and instrumented with decorators (no automatic LangChain/LlamaIndex/OpenAI instrumentation yet). It has no prompt management, playground or hosted UI. Its root-cause analysis recognizes failing tools, error and latency spikes, timeouts, and stale or outdated retrieved documents. If you mainly need a trace UI and prompt tooling, use Langfuse or LangSmith, and send AgentGuard's spans there over OTLP.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Part A: Telemetry Ingestion Pipeline
-        A[AgentGuard Python SDK<br/>demo/run_demo.py] -->|POST JSON Spans| B(Splunk HEC<br/>Port: 8088)
-        B -->|Route to Index| C[(Splunk Enterprise<br/>Index: main<br/>Sourcetype: agentguard:trace)]
-    end
-
-    subgraph Part B: AI Diagnostic Workflow
-        D[Claude Desktop App<br/>AI Agent] -->|npx mcp-remote via HTTP| E(Splunk MCP Server App<br/>Port: 8089)
-        E -->|Execute SPL Query| C
-        C -.->|Return JSON Results| E
-        E -.->|Return Diagnostic Payload| D
-    end
-
-    %% Minimal Styling (Let GitHub handle the default theme)
-    classDef database fill:#000000,stroke:#4CAF50,stroke-width:2px,color:#fff;
-    class C database;
+    A[Your agent<br/>+ AgentGuard SDK] -->|spans| B[(AgentGuard backend<br/>SQLite / Postgres)]
+    A -->|HEC| C[(Splunk)]
+    A -->|OTLP| D[Langfuse / Jaeger / Tempo]
+    B --> E[Seer investigation<br/>detect → localize → correlate →<br/>analyze → audit → remediate]
+    C --> E
+    E --> F[Report + hash-chained ledger<br/>+ verified fix on a branch]
+    B --> G[MCP server<br/>Claude queries telemetry]
+    C --> G
 ```
-
-## Pitch
-
-AgentGuard instruments multi-agent AI systems with a lightweight Python SDK, streams execution traces into Splunk via HEC, surfaces failure patterns in real-time SPL dashboards, and exposes a Splunk MCP server so Claude can query telemetry to explain why agents failed.
 
 ## Ports (important)
 

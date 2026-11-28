@@ -6,6 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY="${PYTHON:-python}"
+# Make a relative interpreter path (e.g. venv/bin/python from `make test`) survive the cd into sdk/ and backend/.
+if [[ "$PY" == */* && "$PY" != /* ]]; then PY="$PWD/$PY"; fi
 export SPLUNK_MOCK=1
 unset AGENTGUARD_STORE AGENTGUARD_SCENARIO
 
@@ -14,7 +16,7 @@ echo "== seer + tracestore"
 "$PY" -m unittest discover -t . -s tracestore -p 'test_*.py'
 
 echo "== sdk"
-(cd sdk && "$PY" -m unittest test_tracer test_otlp)
+(cd sdk && "$PY" -m unittest test_tracer test_otlp test_exit_flush)
 
 echo "== backend"
 (cd backend && "$PY" manage.py test api)

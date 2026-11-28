@@ -7,12 +7,11 @@ No Splunk or API keys needed.
 ## Run it
 
 ```bash
-python3.11 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt && pip install -e sdk/
+make setup          # creates ./venv with Python >= 3.10 and installs everything (once)
 
 make demo-step      # pauses between acts — use this when presenting
 make demo           # straight through
-python scripts/walkthrough.py --open   # also opens the HTML report at the end
+venv/bin/python scripts/walkthrough.py --open   # also opens the HTML report at the end
 ```
 
 With Docker only: `docker compose run --rm walkthrough` (acts 1–6; act 7 needs a
