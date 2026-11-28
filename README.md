@@ -152,6 +152,7 @@ Agent-native closed loop: detect failure spikes in AgentGuard traces, correlate 
 ```bash
 SPLUNK_MOCK=1 python -m seer investigate --persist --no-hec
 python -m seer.verify .agentguard/ledgers/<run_id>.jsonl
+python -m seer report .agentguard/ledgers/<run_id>.jsonl -o report.html   # shareable one-page view
 
 # Is the explanation accurate? Auditor + root-cause accuracy over ground-truth scenarios
 SPLUNK_MOCK=1 python -m seer.eval

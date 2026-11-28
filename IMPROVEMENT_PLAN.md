@@ -149,7 +149,9 @@ Each link becomes a claim (Phase 1) that the auditor checks against the actual s
 
 ---
 
-## Phase 5 — Investigation report viewer
+## Phase 5 — Investigation report viewer ✅ done
+
+> `seer/report.py`: `python -m seer report <ledger> -o report.html` and `investigate --report PATH`. Self-contained (no network), light/dark, phone-width safe; claim cites jump to and highlight their span; ledger re-verified at render time. Localize now records the primary trace's spans in the ledger, and the ledger keeps nesting up to depth 12 so chain documents aren't cut off. The optional Django endpoint was not built. Tests: `seer/test_report.py`.
 
 Someone watching the demo needs to *see* the trail, not read JSON.
 

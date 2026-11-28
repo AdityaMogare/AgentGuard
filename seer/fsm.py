@@ -354,6 +354,7 @@ def _handle_localize(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
         "trace_ids": failed_ids,
         "primary_trace_id": primary,
         "span_tree_summary": tree.get("summary"),
+        "spans": tree.get("spans") or [],
         "evidence_chain": chain,
     }, detail, False
 

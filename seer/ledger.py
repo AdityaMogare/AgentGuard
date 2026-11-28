@@ -174,8 +174,8 @@ def load_ledger_file(path: Path | str) -> List[Dict[str, Any]]:
     return rows
 
 
-def _truncate(obj: Any, max_str: int = 2000, depth: int = 0) -> Any:
-    if depth > 6:
+def _truncate(obj: Any, max_str: int = 2000, depth: int = 0) -> Any:  # depth cap keeps nested evidence (chain → links → documents) intact
+    if depth > 12:
         return "…"
     if isinstance(obj, str):
         return obj if len(obj) <= max_str else obj[:max_str] + "…"

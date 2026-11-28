@@ -34,6 +34,10 @@ def cmd_investigate(args: argparse.Namespace) -> int:
     )
     if args.apply or args.verify_fix:
         result["apply"] = _apply(machine, args)
+    if args.report:
+        from seer.report import write_report_rows
+
+        result["report"] = str(write_report_rows(machine.ledger.dump(), args.report))
     print(json.dumps(result, indent=2, default=str))
     if result.get("apply") and not result["apply"].get("ok"):
         return 1
@@ -91,6 +95,14 @@ def cmd_step(args: argparse.Namespace) -> int:
     return 0 if result.ok or result.refused else 1
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    from seer.report import write_report
+
+    out = write_report(args.ledger, args.out)
+    print(out)
+    return 0
+
+
 def cmd_scenarios(_args: argparse.Namespace) -> int:
     from mcp_server import fixtures
 
@@ -125,6 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     inv.add_argument("--persist", action="store_true", help="Write ledger under .agentguard/ledgers")
     inv.add_argument("--no-remediate", action="store_true")
     inv.add_argument("--no-hec", action="store_true", help="Skip Splunk HEC publish")
+    inv.add_argument("--report", default=None, help="Also write an HTML report to this path")
     inv.add_argument("--apply", action="store_true",
                      help="Commit the validated fix on a new branch (checkout untouched)")
     inv.add_argument("--branch", default=None, help="Branch for --apply (default seer/<run_id>)")
@@ -148,6 +161,11 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--ledger", default=None)
     st.add_argument("--persist", action="store_true")
     st.set_defaults(func=cmd_step)
+
+    rep = sub.add_parser("report", help="Render a ledger as a self-contained HTML report")
+    rep.add_argument("ledger", help="Path to ledger JSONL")
+    rep.add_argument("-o", "--out", default="report.html", help="Output HTML path")
+    rep.set_defaults(func=cmd_report)
 
     scn = sub.add_parser("scenarios", help="List ground-truth mock scenarios")
     scn.set_defaults(func=cmd_scenarios)

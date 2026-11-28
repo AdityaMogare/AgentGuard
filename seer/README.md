@@ -12,6 +12,10 @@ The driving agent sees one tool, `step(action, inputs)`. Illegal moves are refus
 # Full autonomous walk
 SPLUNK_MOCK=1 python -m seer investigate --persist --no-hec
 
+# One-page HTML report (offline: steps, span tree, evidence chain, claims, diff)
+SPLUNK_MOCK=1 python -m seer investigate --scenario rag_stale_doc --no-hec --report report.html
+python -m seer report .agentguard/ledgers/<run_id>.jsonl -o report.html
+
 # Verify the ledger
 python -m seer.verify .agentguard/ledgers/<run_id>.jsonl
 
