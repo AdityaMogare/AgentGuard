@@ -83,6 +83,11 @@ def upsert_span(event: Dict[str, Any]) -> IngestResult:
             "prompt_tokens": int(event.get("prompt_tokens", 0)),
             "completion_tokens": int(event.get("completion_tokens", 0)),
             "cost": float(event.get("cost", 0.0)),
+            "event_time": _event_time(event.get("timestamp")),
+            "span_kind": event.get("span_kind") or ("tool" if event.get("tool_name") else "agent"),
+            "attributes": event.get("attributes") or {},
+            "code_function": event.get("code_function"),
+            "code_filepath": event.get("code_filepath"),
         },
     )
 
@@ -94,6 +99,18 @@ def upsert_span(event: Dict[str, Any]) -> IngestResult:
         created=span_created,
         agent_run_id=agent_run.trace_id,
     )
+
+
+def _event_time(ts: Any):
+    """SDK timestamps are epoch seconds; tolerate missing/invalid values."""
+    if ts in (None, ""):
+        return None
+    try:
+        from datetime import datetime, timezone as dt_tz
+
+        return datetime.fromtimestamp(float(ts), tz=dt_tz.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def _refresh_run_aggregates(agent_run: AgentRun) -> None:

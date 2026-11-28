@@ -19,6 +19,9 @@ def apply_edits(
       - replace_regex: pattern + replacement (+ optional fallback_insert)
       - insert_if_missing: marker + text
       - replace_span: old_str + new_str (exact)
+      - add_helper: marker + text, inserted after the module's last top-level import
+      - decorate_function: function (name or Class.method) + decorator line,
+        inserted directly above ``def`` (innermost decorator)
 
     Files are re-parsed with ast.parse after edits; only then is a unified
     diff emitted. dry_run=True never writes to disk.
@@ -145,6 +148,39 @@ def _apply_one(text: str, edit: Dict[str, Any]) -> Tuple[str, str]:
             return text, "insert_if_missing: already present"
         return text + chunk, "insert_if_missing: appended"
 
+    if action == "add_helper":
+        marker = edit.get("marker") or ""
+        if marker and marker in text:
+            return text, "add_helper: already present"
+        lines = text.splitlines(keepends=True)
+        tree = ast.parse(text)
+        imports = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+        at = max((n.end_lineno for n in imports), default=0)
+        # Keep module-level try/except import blocks together: insert after them too.
+        for n in tree.body:
+            if isinstance(n, ast.Try) and any(isinstance(b, (ast.Import, ast.ImportFrom)) for b in n.body):
+                at = max(at, n.end_lineno)
+        chunk = edit.get("text") or ""
+        if not chunk.endswith("\n"):
+            chunk += "\n"
+        return "".join(lines[:at]) + chunk + "".join(lines[at:]), f"add_helper: after line {at}"
+
+    if action == "decorate_function":
+        name = edit["function"]
+        decorator = edit["decorator"].strip()
+        tree = ast.parse(text)
+        node = _find_function(tree, name)
+        if node is None:
+            raise ValueError(f"decorate_function: function {name!r} not found")
+        lines = text.splitlines(keepends=True)
+        existing = [ast.get_source_segment(text, d) or "" for d in node.decorator_list]
+        if any(decorator.lstrip("@").split("(")[0] == e.split("(")[0] for e in existing):
+            return text, "decorate_function: already decorated"
+        def_line = lines[node.lineno - 1]
+        indent = def_line[: len(def_line) - len(def_line.lstrip())]
+        lines.insert(node.lineno - 1, f"{indent}{decorator}\n")
+        return "".join(lines), f"decorate_function: {name}"
+
     if action == "replace_span":
         old = edit["old_str"]
         new = edit["new_str"]
@@ -153,6 +189,26 @@ def _apply_one(text: str, edit: Dict[str, Any]) -> Tuple[str, str]:
         return text.replace(old, new, 1), "replace_span"
 
     raise ValueError(f"unknown edit action: {action}")
+
+
+def _find_function(tree: ast.Module, name: str):
+    """Locate a module-level function or ``Class.method`` by name."""
+    parts = name.split(".")
+    body = tree.body
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        match = None
+        for n in body:
+            if last and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == part:
+                match = n
+            elif not last and isinstance(n, ast.ClassDef) and n.name == part:
+                match = n
+        if match is None:
+            return None
+        if last:
+            return match
+        body = match.body
+    return None
 
 
 def _is_relative_to(path: Path, root: Path) -> bool:

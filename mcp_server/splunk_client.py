@@ -26,7 +26,8 @@ def splunk_index() -> str:
 
 
 def verify_ssl() -> bool:
-    return os.environ.get("SPLUNK_VERIFY_SSL", "0").strip() == "1"
+    """TLS verification is on unless SPLUNK_VERIFY_SSL=0 (e.g. a local self-signed Splunk)."""
+    return os.environ.get("SPLUNK_VERIFY_SSL", "1").strip().lower() not in ("0", "false", "no")
 
 
 def rest_token() -> str:

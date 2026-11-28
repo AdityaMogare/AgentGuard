@@ -106,8 +106,7 @@ Claude Desktop launches MCP via stdio on your machine. Point it at the Dockerize
         "mcp"
       ],
       "env": {
-        "SPLUNK_MOCK": "1",
-        "AGENTGUARD_BACKEND_URL": "http://api:8001"
+        "AGENTGUARD_STORE": "postgres"
       }
     }
   }
@@ -119,7 +118,14 @@ Claude Desktop launches MCP via stdio on your machine. Point it at the Dockerize
 ```bash
 cd AgentGuard
 pip install -r requirements.txt && pip install -e sdk/
-AGENTGUARD_BACKEND_URL=http://localhost:8001 SPLUNK_MOCK=1 python mcp_server/server.py
+AGENTGUARD_STORE=fixture python mcp_server/server.py     # ground-truth scenarios, no services needed
+```
+
+`AGENTGUARD_STORE=postgres` makes the MCP tools and seer read spans straight from the stack's Postgres (no Splunk):
+
+```bash
+docker compose exec api python manage.py load_scenario tool_timeout --clear
+docker compose exec -w /app api env AGENTGUARD_STORE=postgres python -m seer investigate --no-hec
 ```
 
 ## API endpoints (friend cheat sheet)
@@ -154,3 +160,34 @@ docker compose run --rm api shell createsuperuser
 - Set `AGENTGUARD_API_KEY` for ingest auth
 - Put a reverse proxy (nginx) in front of Gunicorn for TLS
 - See [PRODUCTION_HARDENING_PLAN.md](PRODUCTION_HARDENING_PLAN.md) for JWT, async Celery ingest
+
+## OpenTelemetry (Jaeger, Langfuse, any OTLP backend)
+
+The SDK exports OTLP/HTTP JSON whenever an OTLP endpoint is configured — no
+OpenTelemetry packages needed. Spans use GenAI semantic conventions
+(`gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.*`) plus
+`agentguard.*` attributes (retrieval documents, LLM `context_doc_ids`).
+
+**Jaeger (local):**
+
+```bash
+docker compose --profile otel up -d            # api + db + redis + jaeger
+OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose run --rm rag-demo
+open http://localhost:16686                    # service "agentguard"
+```
+
+From the host instead of a container: `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 python demo/agents/rag_agent.py --fault stale_doc --runs 5 --backend-only`.
+
+**Langfuse:**
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.langfuse.com/api/public/otel
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic $(printf '%s' "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64)"
+python demo/agents/rag_agent.py --fault stale_doc --runs 5 --backend-only
+```
+
+In code: `agentguard.configure(otlp_endpoint="http://localhost:4318")`, or pass
+`exporters=[OTLPExporter(...)]`. The payload is verified against a local
+receiver in `sdk/test_otlp.py`; the Jaeger and Langfuse recipes above have not
+been run against those services from this repo's CI.
+

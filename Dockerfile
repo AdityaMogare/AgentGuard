@@ -20,6 +20,9 @@ RUN pip install -e /app/sdk/
 
 COPY backend/ /app/backend/
 COPY mcp_server/ /app/mcp_server/
+COPY tracestore/ /app/tracestore/
+COPY seer/ /app/seer/
+COPY fixtures/ /app/fixtures/
 COPY scripts/ /app/scripts/
 COPY demo/ /app/demo/
 COPY splunk_app/ /app/splunk_app/

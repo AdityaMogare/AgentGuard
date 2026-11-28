@@ -1,12 +1,21 @@
 # AgentGuard
 
-**Multi-agent AI observability for Splunk** — instrument agents with a Python SDK, stream spans via HEC, investigate failures with SPL dashboards and an MCP server for Claude.
+**Multi-agent AI observability** — instrument agents (tools, retrieval, LLM calls) with a Python SDK; send spans to Splunk HEC, the AgentGuard API/Postgres, or any OpenTelemetry backend; investigate failures with a governed, auditable loop whose explanations are checked against the evidence.
 
 [![PyPI](https://img.shields.io/pypi/v/agentguard)](https://pypi.org/project/agentguard/)
 
 ```bash
 pip install agentguard
 ```
+
+## See it in 10 minutes
+
+```bash
+pip install -r requirements.txt && pip install -e sdk/
+make demo-step        # guided walkthrough: failure → evidence chain → checked explanation → verified fix
+```
+
+What each act shows: [WALKTHROUGH.md](WALKTHROUGH.md).
 
 ## Architecture
 
@@ -123,14 +132,24 @@ index=main sourcetype=agentguard:trace status=FAILED
 ### 4. MCP server
 
 ```bash
-pip install mcp
+pip install "mcp<2"
 SPLUNK_MOCK=1 python mcp_server/server.py
 ```
 
-With Django fallback when Splunk is unavailable:
+Choose where evidence comes from with `AGENTGUARD_STORE` (used by the MCP server **and** seer):
+
+| `AGENTGUARD_STORE` | Reads from | Default when |
+|---|---|---|
+| `fixture` | ground-truth scenarios in `fixtures/scenarios/` (`AGENTGUARD_SCENARIO`) | `SPLUNK_MOCK=1` |
+| `splunk` | Splunk REST (SPL composed in `tracestore/splunk.py`) | `SPLUNK_MOCK=0` |
+| `postgres` | spans the Django backend ingested (`DATABASE_URL`; SQLite if unset) | — |
+
+No Splunk at all:
 
 ```bash
-SPLUNK_MOCK=0 AGENTGUARD_BACKEND_URL=http://localhost:8001 python mcp_server/server.py
+cd backend && python manage.py load_scenario tool_timeout --clear && cd ..   # or ingest real spans
+AGENTGUARD_STORE=postgres python mcp_server/server.py
+AGENTGUARD_STORE=postgres python -m seer investigate --no-hec
 ```
 
 Tools: `search_agent_traces`, `explain_agent_failure`, `agent_health_summary`, `nl_search`, `anomaly_detection`, `failure_rate_analysis`, `alert_summary`, `check_ai_features`
@@ -142,6 +161,10 @@ Agent-native closed loop: detect failure spikes in AgentGuard traces, correlate 
 ```bash
 SPLUNK_MOCK=1 python -m seer investigate --persist --no-hec
 python -m seer.verify .agentguard/ledgers/<run_id>.jsonl
+python -m seer report .agentguard/ledgers/<run_id>.jsonl -o report.html   # shareable one-page view
+
+# Is the explanation accurate? Auditor + root-cause accuracy over ground-truth scenarios
+SPLUNK_MOCK=1 python -m seer.eval
 
 # MCP: driver only sees step()
 SPLUNK_MOCK=1 python -m seer.mcp_step
@@ -172,19 +195,28 @@ Layers added for demo day:
 
 Live Splunk: set `SPLUNK_MOCK=0`, `SPLUNK_HEC_*`, `SPLUNK_REST_TOKEN`, optional `SPLUNK_AI_ASSISTANT_ENABLED=1`.
 
+## Tests
+
+```bash
+scripts/test_all.sh        # seer, tracestore, SDK, backend, and the explanation-accuracy eval
+```
+
+CI (`.github/workflows/ci.yml`) runs the same script with the backend on Postgres.
+
 ## Repo layout
 
 | Path | Purpose |
 |------|---------|
-| `sdk/agentguard/` | SDK: `@trace_agent`, `@trace_tool`, HEC + backend exporters |
+| `sdk/agentguard/` | SDK: `@trace_agent`, `@trace_tool`, `@trace_retrieval`, `@trace_llm`, HEC + backend exporters |
 | `backend/` | Django + DRF span ingest |
-| `demo/` | psutil infrastructure monitors |
-| `mcp_server/` | Splunk MCP tools + AI Assistant NL→SPL |
+| `demo/` | psutil infrastructure monitors; `demo/agents/rag_agent.py` RAG agent with `--fault stale_doc` |
+| `tracestore/` | Evidence stores: fixture scenarios, Splunk (SPL), Postgres (Django ORM) |
+| `mcp_server/` | MCP tools + AI Assistant NL→SPL |
 | `seer/` | Governed investigation FSM, ledger, correlate, remediate |
 | `splunk_app/` | SPL saved searches, alerts, MLTK setup |
 | `scripts/` | `setup.sh`, `demo.py` hackathon pipeline |
 | `DOCKER.md` | Docker Compose setup for teammates |
-| `docker-compose.yml` | API + PostgreSQL + Redis |
+| `docker-compose.yml` | API + PostgreSQL + Redis; `--profile demo` (agents), `--profile otel` (Jaeger) |
 | `IMPLEMENTATION_PLAN.md` | Full build roadmap |
 
 

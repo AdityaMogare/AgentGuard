@@ -3,7 +3,7 @@
 MLTK setup helper for AgentGuard Splunk app.
 
 Checks whether Splunk ML Toolkit is installed and prints the SPL to train
-latency/failure anomaly models. Falls back to built-in anomalydetection when
+latency/failure anomaly models. Falls back to a per-agent latency baseline rule when
 MLTK is unavailable.
 """
 from __future__ import annotations
@@ -37,18 +37,18 @@ def check_mltk() -> dict:
         installed = splunk_client.check_mltk_installed()
         return {
             "mltk_installed": installed,
-            "mode": "mltk" if installed else "anomalydetection",
+            "mode": "mltk" if installed else "baseline",
             "message": (
                 "MLTK detected — use DensityFunction model SPL"
                 if installed
-                else "MLTK not found — use built-in anomalydetection SPL"
+                else "MLTK not found — using the per-agent latency baseline SPL"
             ),
         }
     except Exception as exc:
         return {
             "mltk_installed": False,
-            "mode": "anomalydetection",
-            "message": f"Check failed ({exc}) — using anomalydetection fallback",
+            "mode": "baseline",
+            "message": f"Check failed ({exc}) — using the baseline rule",
         }
 
 
