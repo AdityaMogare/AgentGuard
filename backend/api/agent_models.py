@@ -49,6 +49,15 @@ class Span(models.Model):
     completion_tokens = models.IntegerField(default=0)
     cost = models.FloatField(default=0.0)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    # When the span happened (SDK event timestamp); created_at is ingest time.
+    event_time = models.DateTimeField(null=True, blank=True, db_index=True)
+    # agent | tool | retrieval | llm
+    span_kind = models.CharField(max_length=20, default="agent", db_index=True)
+    # Kind-specific detail: retrieval query/documents, llm prompt/completion, …
+    attributes = models.JSONField(default=dict, blank=True)
+    # Where the traced function lives (module:qualname, repo-relative path)
+    code_function = models.CharField(max_length=300, null=True, blank=True)
+    code_filepath = models.CharField(max_length=500, null=True, blank=True)
 
     class Meta:
         ordering = ["created_at"]

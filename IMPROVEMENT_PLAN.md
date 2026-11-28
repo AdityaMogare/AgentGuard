@@ -76,7 +76,9 @@ When the LLM writer is enabled, it has to return the same structure; free-form p
 
 ---
 
-## Phase 2 — Storage-agnostic query layer (Splunk becomes optional)
+## Phase 2 — Storage-agnostic query layer (Splunk becomes optional) ✅ done
+
+> Implemented as a top-level `tracestore/` package (both `seer/` and `mcp_server/` import it): `rows.py` (shared aggregation), `fixture.py`, `splunk.py`, `django_store.py`. Migration `0006` adds `Span.event_time` (plus `span_kind`, `attributes`, `code_function`, `code_filepath` for Phases 3–4); `manage.py load_scenario` ingests a scenario through the real ingest path. Splunk's built-in anomaly SPL is now a per-agent baseline rule that returns `agent_name` (the old `timechart | anomalydetection` didn't). Tests: `backend/api/test_store.py` (parity + verdict over SQLite/Postgres), `tracestore/test_tracestore.py`.
 
 **Changes**
 - New `seer/store/base.py` with a `TraceStore` protocol:

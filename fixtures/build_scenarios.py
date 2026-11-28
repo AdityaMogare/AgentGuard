@@ -30,8 +30,8 @@ WINDOW_START = -55 * 60  # oldest trace offset (s)
 WINDOW_END = -60  # newest trace offset (s)
 
 
-def _hex(rng: random.Random, n: int = 16) -> str:
-    return "".join(rng.choice("0123456789abcdef") for _ in range(n))
+def _uuid(rng: random.Random) -> str:
+    return str(uuid.UUID(int=rng.getrandbits(128), version=4))
 
 
 def _trace(
@@ -44,9 +44,9 @@ def _trace(
     error_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     tool, _ = AGENTS[agent]
-    trace_id = str(uuid.UUID(int=rng.getrandbits(128), version=4))
-    agent_span = _hex(rng)
-    tool_span = _hex(rng)
+    trace_id = _uuid(rng)
+    agent_span = _uuid(rng)
+    tool_span = _uuid(rng)
     overhead = round(rng.uniform(0.5, 2.0), 3)
     ok = status == "SUCCESS"
     tool_row = {

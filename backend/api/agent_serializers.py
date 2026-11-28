@@ -20,6 +20,11 @@ class SpanSerializer(serializers.ModelSerializer):
             "completion_tokens",
             "cost",
             "created_at",
+            "event_time",
+            "span_kind",
+            "attributes",
+            "code_function",
+            "code_filepath",
         ]
 
 

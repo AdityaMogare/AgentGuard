@@ -21,6 +21,8 @@ SPLUNK_MOCK=1 python -m seer.mcp_step
 
 Live Splunk: set `SPLUNK_MOCK=0`, `SPLUNK_HEC_*`, `SPLUNK_REST_TOKEN` (omit `--no-hec` to publish the walk as `sourcetype=agentguard:seer`).
 
+Without Splunk: `AGENTGUARD_STORE=postgres python -m seer investigate --no-hec` reads spans the Django backend ingested (load a scenario with `python manage.py load_scenario <name>`). Every step records which store answered and the exact query (SPL, ORM or fixture) in the ledger.
+
 ## Ground-truth scenarios (mock mode)
 
 With `SPLUNK_MOCK=1`, every mock code path (detect, localize, correlate, anomaly detection, MCP tools) reads one scenario from `fixtures/scenarios/`, so all steps agree. Each scenario carries the true root cause in `expected`.
@@ -75,7 +77,7 @@ Current result: 48/48 wrong caught, 8/8 correct kept, 4/4 root causes right. The
 
 ## Design notes
 
-- **SPL is never model-authored** — `seer/correlate.py` builds windowed queries from wall-clock epochs.
+- **Queries are never model-authored** — `tracestore/` builds them (SPL in `tracestore/splunk.py`) from wall-clock epochs; the fixture and Postgres stores share one aggregation core (`tracestore/rows.py`), so they give identical answers.
 - **Verdict hint is deterministic** from correlation numbers; the writer only narrates; an independent auditor checks every claim against the evidence it cites (below).
 - **Remediation** emits structured edits, re-parses with `ast`, then renders a unified diff (`dry_run=True` by default).
 - Optional LLM enrichment: `AGENTGUARD_SEER_LLM=1` + `OPENAI_API_KEY`.

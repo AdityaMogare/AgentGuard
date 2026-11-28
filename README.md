@@ -127,10 +127,20 @@ pip install "mcp<2"
 SPLUNK_MOCK=1 python mcp_server/server.py
 ```
 
-With Django fallback when Splunk is unavailable:
+Choose where evidence comes from with `AGENTGUARD_STORE` (used by the MCP server **and** seer):
+
+| `AGENTGUARD_STORE` | Reads from | Default when |
+|---|---|---|
+| `fixture` | ground-truth scenarios in `fixtures/scenarios/` (`AGENTGUARD_SCENARIO`) | `SPLUNK_MOCK=1` |
+| `splunk` | Splunk REST (SPL composed in `tracestore/splunk.py`) | `SPLUNK_MOCK=0` |
+| `postgres` | spans the Django backend ingested (`DATABASE_URL`; SQLite if unset) | — |
+
+No Splunk at all:
 
 ```bash
-SPLUNK_MOCK=0 AGENTGUARD_BACKEND_URL=http://localhost:8001 python mcp_server/server.py
+cd backend && python manage.py load_scenario tool_timeout --clear && cd ..   # or ingest real spans
+AGENTGUARD_STORE=postgres python mcp_server/server.py
+AGENTGUARD_STORE=postgres python -m seer investigate --no-hec
 ```
 
 Tools: `search_agent_traces`, `explain_agent_failure`, `agent_health_summary`, `nl_search`, `anomaly_detection`, `failure_rate_analysis`, `alert_summary`, `check_ai_features`
@@ -182,7 +192,8 @@ Live Splunk: set `SPLUNK_MOCK=0`, `SPLUNK_HEC_*`, `SPLUNK_REST_TOKEN`, optional 
 | `sdk/agentguard/` | SDK: `@trace_agent`, `@trace_tool`, HEC + backend exporters |
 | `backend/` | Django + DRF span ingest |
 | `demo/` | psutil infrastructure monitors |
-| `mcp_server/` | Splunk MCP tools + AI Assistant NL→SPL |
+| `tracestore/` | Evidence stores: fixture scenarios, Splunk (SPL), Postgres (Django ORM) |
+| `mcp_server/` | MCP tools + AI Assistant NL→SPL |
 | `seer/` | Governed investigation FSM, ledger, correlate, remediate |
 | `splunk_app/` | SPL saved searches, alerts, MLTK setup |
 | `scripts/` | `setup.sh`, `demo.py` hackathon pipeline |

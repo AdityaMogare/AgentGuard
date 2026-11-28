@@ -106,8 +106,7 @@ Claude Desktop launches MCP via stdio on your machine. Point it at the Dockerize
         "mcp"
       ],
       "env": {
-        "SPLUNK_MOCK": "1",
-        "AGENTGUARD_BACKEND_URL": "http://api:8001"
+        "AGENTGUARD_STORE": "postgres"
       }
     }
   }
@@ -119,7 +118,14 @@ Claude Desktop launches MCP via stdio on your machine. Point it at the Dockerize
 ```bash
 cd AgentGuard
 pip install -r requirements.txt && pip install -e sdk/
-AGENTGUARD_BACKEND_URL=http://localhost:8001 SPLUNK_MOCK=1 python mcp_server/server.py
+AGENTGUARD_STORE=fixture python mcp_server/server.py     # ground-truth scenarios, no services needed
+```
+
+`AGENTGUARD_STORE=postgres` makes the MCP tools and seer read spans straight from the stack's Postgres (no Splunk):
+
+```bash
+docker compose exec api python manage.py load_scenario tool_timeout --clear
+docker compose exec -w /app api env AGENTGUARD_STORE=postgres python -m seer investigate --no-hec
 ```
 
 ## API endpoints (friend cheat sheet)

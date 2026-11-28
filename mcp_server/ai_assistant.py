@@ -136,7 +136,7 @@ def check_ai_features() -> Dict[str, Any]:
         try:
             mltk = splunk_client.check_mltk_installed()
             if not mltk:
-                notes.append("MLTK not installed — anomalydetection fallback will be used")
+                notes.append("MLTK not installed — per-agent latency baseline rule will be used")
         except Exception as exc:
             notes.append(f"MLTK check failed: {exc}")
 
@@ -161,15 +161,17 @@ def nl_search(question: str, count: int = 50) -> Dict[str, Any]:
         return conversion
 
     spl = conversion["spl"]
-    if splunk_client.use_mock():
-        from . import anomaly as anomaly_mod
+    import tracestore
 
-        rows = anomaly_mod.mock_traces()[:count]
+    if tracestore.store_name() != "splunk":
+        # NL→SPL only runs on Splunk; other stores return the newest spans and say so.
+        res = tracestore.call(tracestore.get_store(), "search", limit=count)
         return {
             **conversion,
-            "source": "mock",
-            "results": rows,
-            "result_count": len(rows),
+            "source": res.get("store"),
+            "results": res["rows"],
+            "result_count": len(res["rows"]),
+            "note": f"SPL not executed: AGENTGUARD_STORE={tracestore.store_name()}",
         }
 
     try:
