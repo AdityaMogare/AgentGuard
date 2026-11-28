@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from . import claims as claims_mod
+from . import fixes
 
 
 def write_analysis(
@@ -97,9 +98,8 @@ def write_analysis(
         )
         recommendation = "Continue monitoring; no remediation required."
 
-    proposed = _propose_edits(
-        context, error_type=error_type or "unknown", tool_name=tool_name, hint=hint
-    )
+    fix = fixes.propose(context, hint=hint, error_type=error_type or "unknown", tool_name=tool_name)
+    proposed = fix["edits"]
 
     draft = {
         "status": hint,
@@ -116,6 +116,8 @@ def write_analysis(
             "span_summary": tree.get("summary"),
         },
         "proposed_edits": proposed,
+        "fix_target": fix["target"],
+        "fix_note": fix["note"],
         "writer": model or os.environ.get("AGENTGUARD_SEER_WRITER", "scaffold"),
     }
 
@@ -240,52 +242,6 @@ def _tool_span(
     if not cands:
         return None
     return max(cands, key=lambda s: float(s.get("latency_ms") or 0))
-
-
-def _propose_edits(
-    context: Dict[str, Any],
-    *,
-    error_type: str,
-    tool_name: str,
-    hint: str,
-) -> List[Dict[str, Any]]:
-    """Heuristic structured edits targeting demo agents when paths are known."""
-    if hint == "CLEAR":
-        return []
-
-    focus = context.get("focus_agent") or "agent"
-    # Demo agents live in a single module; prefer that path when present.
-    path = "demo/agents/monitors.py"
-    if error_type in ("TimeoutError", "TIMEOUT") or hint == "DEGRADING":
-        return [
-            {
-                "path": path,
-                "action": "insert_if_missing",
-                "marker": "AGENTGUARD_TOOL_TIMEOUT_SEC",
-                "text": (
-                    f"\n# AgentGuard seer remediation for {focus}/{tool_name or 'tool'}\n"
-                    f"AGENTGUARD_TOOL_TIMEOUT_SEC = 30.0  # bound unbounded / tight timeouts\n"
-                ),
-                "rationale": f"Bound timeouts related to {error_type} on {tool_name or focus}.",
-            }
-        ]
-    if error_type:
-        return [
-            {
-                "path": path,
-                "action": "insert_if_missing",
-                "marker": "AGENTGUARD_ERROR_GUARD",
-                "text": (
-                    f"\n# AGENTGUARD_ERROR_GUARD: handle {error_type} from {tool_name or 'tool'}\n"
-                    f"def _agentguard_guard_{focus}(exc: Exception) -> None:\n"
-                    f"    if type(exc).__name__ == {error_type!r}:\n"
-                    f"        raise RuntimeError({error_type!r} + ' guarded') from exc\n"
-                    f"    raise\n"
-                ),
-                "rationale": f"Add explicit guard for {error_type}.",
-            }
-        ]
-    return []
 
 
 def _slowest_tool(spans: List[Dict[str, Any]]) -> Optional[str]:

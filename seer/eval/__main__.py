@@ -74,6 +74,8 @@ def run_root_cause(scenarios: List[str]) -> List[Dict[str, Any]]:
             }
             if "root_document" in exp:
                 got["root_document"] = claims.get("llm_context")
+            if "code_function" in exp:
+                got["code_function"] = (m.context.get("analysis") or {}).get("fix_target")
             want = {k: exp.get(k) for k in got}
             mismatches = [k for k in got if got[k] != want[k]]
             audited = v.get("auditor_ok", exp["verdict"] == "CLEAR")
@@ -142,6 +144,7 @@ def print_report(aud, rc, summary) -> None:
             f"  {mark} {r['scenario']:<22} {g['verdict']:<11} "
             f"agent={g['agent_name']} tool={g['tool_name']} error={g['error_type']}"
             + (f" doc={g['root_document']}" if "root_document" in g else "")
+            + (f" fix→{g['code_function']}" if g.get("code_function") else "")
             + (f"   MISMATCH {r['mismatches']}" if r["mismatches"] else "")
         )
 

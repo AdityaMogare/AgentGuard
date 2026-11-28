@@ -32,8 +32,28 @@ def cmd_investigate(args: argparse.Namespace) -> int:
         remediations=None,
         publish_hec=not args.no_hec,
     )
+    if args.apply or args.verify_fix:
+        result["apply"] = _apply(machine, args)
     print(json.dumps(result, indent=2, default=str))
+    if result.get("apply") and not result["apply"].get("ok"):
+        return 1
     return 0 if result.get("state") == "DONE" else 1
+
+
+def _apply(machine: InvestigationMachine, args: argparse.Namespace) -> dict:
+    from seer.apply_fix import apply_on_branch
+
+    analysis = machine.context.get("analysis") or {}
+    edits = analysis.get("proposed_edits") or []
+    if not edits:
+        return {"ok": False, "error": f"nothing to apply: {analysis.get('fix_note')}"}
+    branch = args.branch or f"seer/{machine.run_id[:8]}"
+    return apply_on_branch(
+        edits,
+        branch=branch,
+        message=f"seer: {analysis.get('fix_note')}\n\nRun {machine.run_id}: {analysis.get('root_cause')}",
+        verify_target=analysis.get("fix_target") if args.verify_fix else None,
+    )
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -105,6 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
     inv.add_argument("--persist", action="store_true", help="Write ledger under .agentguard/ledgers")
     inv.add_argument("--no-remediate", action="store_true")
     inv.add_argument("--no-hec", action="store_true", help="Skip Splunk HEC publish")
+    inv.add_argument("--apply", action="store_true",
+                     help="Commit the validated fix on a new branch (checkout untouched)")
+    inv.add_argument("--branch", default=None, help="Branch for --apply (default seer/<run_id>)")
+    inv.add_argument("--verify-fix", action="store_true",
+                     help="With --apply: re-run the failure's harness before/after the fix")
     inv.add_argument(
         "--scenario",
         default=None,

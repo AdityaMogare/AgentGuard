@@ -130,7 +130,9 @@ Each link becomes a claim (Phase 1) that the auditor checks against the actual s
 
 ---
 
-## Phase 4 — Targeted remediation
+## Phase 4 — Targeted remediation ✅ done
+
+> `seer/fixes.py` picks the target from span code locations; `seer/remediate.py` gains AST-placed `add_helper` / `decorate_function`; `seer/apply_fix.py` + `investigate --apply --branch --verify-fix` (temporary worktree, checkout untouched). Verified: stale-doc fix takes the demo agent from 5/5 failing to 0/5. The eval also checks the fix target (5/5). Validation errors deliberately get no code edit. Tests: `seer/test_fixes.py`.
 
 **Changes**
 - The SDK records `code.function` (`module:qualname`) and `code.filepath` (relative to the repo) on each span. Read them once, when the decorator is applied.

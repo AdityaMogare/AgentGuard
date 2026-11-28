@@ -443,19 +443,26 @@ def _handle_remediate(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
         edits = inputs["edits"]
     else:
         edits = (m.context.get("analysis") or {}).get("proposed_edits") or []
+    analysis = m.context.get("analysis") or {}
     result = remediate.apply_edits(edits, dry_run=bool(inputs.get("dry_run", True)))
+    result["target"] = analysis.get("fix_target")
+    result["note"] = analysis.get("fix_note")
     m.context["remediation"] = result
     if m.context.get("verdict"):
         m.context["verdict"]["remediation"] = {
             "ok": result.get("ok"),
             "diff": result.get("unified_diff"),
             "files": result.get("files"),
+            "target": result["target"],
+            "note": result["note"],
+            "edits": edits,
         }
-    detail = (
-        "Remediation validated."
-        if result.get("ok")
-        else f"Remediation failed: {result.get('error')}"
-    )
+    if not result.get("ok"):
+        detail = f"Remediation failed: {result.get('error')}"
+    elif result.get("skipped"):
+        detail = f"No code edit proposed: {result['note']}"
+    else:
+        detail = f"Remediation validated for {result['target']}."
     return result, detail, False
 
 
