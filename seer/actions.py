@@ -35,7 +35,33 @@ def search_failures(
         return _django_list_agents(agent_name=agent_name, status="FAILED")
 
     try:
-        return query_rows(spl, django_fallback=django_fb)
+        return query_rows(
+            spl,
+            django_fallback=django_fb,
+            mock_rows=lambda sc: sc.search(
+                agent=agent_name, statuses=("FAILED", "TIMEOUT"), minutes=minutes
+            ),
+        )
+    except splunk_client.SearchError as exc:
+        return {"source": "error", "results": [], "spl": spl, "error": str(exc)}
+
+
+def search_slow(
+    agent_name: Optional[str] = None,
+    minutes: int = 60,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """Slowest spans for an agent — used to localize latency-only regressions."""
+    clauses = [splunk_client.trace_base_filter()]
+    if agent_name:
+        clauses.append(f'agent_name="{agent_name}"')
+    spl = f"search {' '.join(clauses)} earliest=-{minutes}m | sort -latency_ms | head {limit}"
+    try:
+        return query_rows(
+            spl,
+            mock_rows=lambda sc: sc.slowest(agent=agent_name, minutes=minutes, limit=limit),
+            count=limit,
+        )
     except splunk_client.SearchError as exc:
         return {"source": "error", "results": [], "spl": spl, "error": str(exc)}
 
@@ -50,7 +76,12 @@ def explain_failure(trace_id: str) -> Dict[str, Any]:
         return _django_trace_spans(trace_id)
 
     try:
-        payload = query_rows(spl, django_fallback=django_fb, count=50)
+        payload = query_rows(
+            spl,
+            django_fallback=django_fb,
+            mock_rows=lambda sc: sc.trace(trace_id, limit=50),
+            count=50,
+        )
         rows = payload["results"]
         failed = [r for r in rows if r.get("status") in ("FAILED", "TIMEOUT")]
         return {

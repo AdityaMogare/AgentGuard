@@ -27,6 +27,8 @@ def write_analysis(
 
     error_type = top.get("error_type") or _first(failed_spans, "error_type") or "unknown"
     tool_name = top.get("tool_name") or _first(failed_spans, "tool_name") or ""
+    if not tool_name and hint == "DEGRADING":
+        tool_name = _slowest_tool(tree.get("spans") or []) or ""
 
     cites: List[str] = []
     if primary:
@@ -41,7 +43,7 @@ def write_analysis(
     if hint == "REGRESSION":
         root = (
             f"Agent '{focus}' shows a server-side regression: "
-            f"{corr.get('error_count', 0)} failing spans "
+            f"{corr.get('error_count', 0)} failing tool calls "
             f"({corr.get('failure_rate', 0)}% failure rate) "
             f"dominated by {error_type}"
             + (f" in tool '{tool_name}'" if tool_name else "")
@@ -55,7 +57,9 @@ def write_analysis(
         root = (
             f"Agent '{focus}' is degrading: p95 latency "
             f"{corr.get('p95_latency')}ms with {corr.get('anomaly_count', 0)} "
-            "anomalous buckets and little/no hard errors."
+            "anomalous buckets and little/no hard errors"
+            + (f"; slowest tool '{tool_name}'" if tool_name else "")
+            + "."
         )
         recommendation = (
             "Profile the hottest tool spans for N+1 or unbounded work; "
@@ -194,6 +198,13 @@ def _propose_edits(
             }
         ]
     return []
+
+
+def _slowest_tool(spans: List[Dict[str, Any]]) -> Optional[str]:
+    tools = [s for s in spans if s.get("tool_name")]
+    if not tools:
+        return None
+    return str(max(tools, key=lambda s: float(s.get("latency_ms") or 0))["tool_name"])
 
 
 def _first(rows: List[Dict[str, Any]], key: str) -> Optional[str]:

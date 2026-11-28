@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from seer.ledger import Ledger, load_ledger_file, verify_ledger
 
 
 def cmd_investigate(args: argparse.Namespace) -> int:
+    if args.scenario:
+        os.environ["AGENTGUARD_SCENARIO"] = args.scenario
     path = Path(args.ledger) if args.ledger else None
     machine = InvestigationMachine(
         ledger=Ledger(path=path) if path else Ledger(),
@@ -68,6 +71,19 @@ def cmd_step(args: argparse.Namespace) -> int:
     return 0 if result.ok or result.refused else 1
 
 
+def cmd_scenarios(_args: argparse.Namespace) -> int:
+    from mcp_server import fixtures
+
+    out = []
+    for name in fixtures.list_scenarios():
+        sc = fixtures.load_scenario(name)
+        exp = {k: v for k, v in sc.expected.items() if k != "trace_ids"}
+        exp["failing_traces"] = len(sc.expected.get("trace_ids") or [])
+        out.append({"name": name, "description": sc.description, "expected": exp})
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def cmd_mcp(_args: argparse.Namespace) -> int:
     from seer.mcp_step import main as mcp_main
 
@@ -89,6 +105,11 @@ def build_parser() -> argparse.ArgumentParser:
     inv.add_argument("--persist", action="store_true", help="Write ledger under .agentguard/ledgers")
     inv.add_argument("--no-remediate", action="store_true")
     inv.add_argument("--no-hec", action="store_true", help="Skip Splunk HEC publish")
+    inv.add_argument(
+        "--scenario",
+        default=None,
+        help="Ground-truth scenario for SPLUNK_MOCK=1 (see `scenarios`); sets AGENTGUARD_SCENARIO",
+    )
     inv.set_defaults(func=cmd_investigate)
 
     ver = sub.add_parser("verify", help="Verify a hash-chained ledger")
@@ -102,6 +123,9 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--ledger", default=None)
     st.add_argument("--persist", action="store_true")
     st.set_defaults(func=cmd_step)
+
+    scn = sub.add_parser("scenarios", help="List ground-truth mock scenarios")
+    scn.set_defaults(func=cmd_scenarios)
 
     mcp = sub.add_parser("mcp", help="Run seer MCP server (single step tool)")
     mcp.set_defaults(func=cmd_mcp)

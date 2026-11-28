@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from mcp_server import anomaly, splunk_client  # noqa: E402
+from mcp_server import fixtures, splunk_client  # noqa: E402
 
 from . import actions
 
@@ -71,54 +71,20 @@ def error_rollup_spl(
     )
 
 
-def _mock_correlation(agent_name: Optional[str]) -> Dict[str, Any]:
-    """Offline ground-truth-ish rollup from anomaly mock traces."""
-    rows = anomaly.mock_traces()
-    if agent_name:
-        rows = [r for r in rows if r.get("agent_name") == agent_name]
-    total = len(rows) or 1
-    failures = [r for r in rows if r.get("status") in ("FAILED", "TIMEOUT")]
-    latencies = [float(r.get("latency_ms") or 0) for r in rows]
-    avg_lat = sum(latencies) / len(latencies) if latencies else 0.0
-    p95 = sorted(latencies)[max(0, int(0.95 * len(latencies)) - 1)] if latencies else 0.0
-    error_types = sorted({r.get("error_type") for r in failures if r.get("error_type")})
-    agents = sorted({r.get("agent_name") for r in rows if r.get("agent_name")})
-    rollup = [
-        {
-            "agent_name": a or agent_name or "unknown",
-            "total": str(sum(1 for r in rows if r.get("agent_name") == a)),
-            "failures": str(sum(1 for r in failures if r.get("agent_name") == a)),
-            "avg_latency": str(avg_lat),
-            "p95_latency": str(p95),
-            "error_types": ",".join(error_types),
-            "failure_rate": str(
-                round(
-                    100
-                    * sum(1 for r in failures if r.get("agent_name") == a)
-                    / max(1, sum(1 for r in rows if r.get("agent_name") == a)),
-                    2,
-                )
-            ),
-        }
-        for a in (agents or [agent_name or "unknown"])
-    ]
-    error_rows = [
-        {
-            "agent_name": r.get("agent_name"),
-            "error_type": r.get("error_type"),
-            "tool_name": r.get("tool_name") or "",
-            "action_type": "error",
-            "error_count": "1",
-            "trace_ids": r.get("trace_id"),
-        }
-        for r in failures
-    ]
-    anomalies = [r for r in rows if r.get("is_anomaly") == "1"]
+def _mock_correlation(
+    agent_name: Optional[str],
+    earliest_epoch: float,
+    latest_epoch: float,
+) -> Dict[str, Any]:
+    """Answer correlation_spl / error_rollup_spl / anomaly search from the active scenario."""
+    sc = fixtures.load_scenario()
+    win = {"agent": agent_name, "earliest": earliest_epoch, "latest": latest_epoch}
     return {
-        "rollup": rollup,
-        "errors": error_rows,
-        "anomalies": anomalies,
+        "rollup": sc.correlation_rollup(**win),
+        "errors": sc.error_rollup(**win),
+        "anomalies": sc.anomalies(**win),
         "source": "mock",
+        "scenario": sc.name,
     }
 
 
@@ -153,7 +119,7 @@ def correlate_window(
     err_spl = error_rollup_spl(agent_name, earliest_epoch, latest_epoch)
 
     if splunk_client.use_mock():
-        mock = _mock_correlation(agent_name)
+        mock = _mock_correlation(agent_name, earliest_epoch, latest_epoch)
         rollup = mock["rollup"]
         errors = mock["errors"]
         anomalies = mock["anomalies"]
@@ -225,4 +191,5 @@ def correlate_window(
         "top_error": top_error,
         "verdict_hint": hint,
         "agent_name": agent_name,
+        **({"scenario": fixtures.scenario_name()} if splunk_client.use_mock() else {}),
     }

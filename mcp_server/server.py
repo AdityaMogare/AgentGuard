@@ -28,11 +28,9 @@ try:
 except ImportError:
     FastMCP = None  # type: ignore
 
-from mcp_server import ai_assistant, anomaly, splunk_client
+from mcp_server import ai_assistant, anomaly, fixtures, splunk_client
 
 mcp = FastMCP("agentguard-splunk") if FastMCP else None
-
-MOCK_TRACES = anomaly.mock_traces()
 
 
 def _django_backend_url() -> str:
@@ -128,11 +126,25 @@ def query_rows(
     spl: str,
     *,
     django_fallback: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+    mock_rows: Optional[Callable[["fixtures.Scenario"], List[Dict[str, Any]]]] = None,
     count: int = 50,
 ) -> Dict[str, Any]:
-    """Execute search with mock / Splunk / Django fallback chain."""
+    """Execute search with mock / Splunk / Django fallback chain.
+
+    ``mock_rows`` answers the same question as ``spl`` against the active
+    ground-truth scenario; without it, mock mode returns the newest ``count``
+    spans unfiltered.
+    """
     if splunk_client.use_mock():
-        return {"source": "mock", "results": MOCK_TRACES, "spl": spl, "warning": None}
+        sc = fixtures.load_scenario()
+        rows = mock_rows(sc) if mock_rows else sc.search(limit=count)
+        return {
+            "source": "mock",
+            "scenario": sc.name,
+            "results": rows,
+            "spl": spl,
+            "warning": None,
+        }
 
     errors: List[str] = []
     try:
@@ -175,8 +187,13 @@ if mcp:
         def django_fb():
             return _django_list_agents(agent_name=agent_name, status=status)
 
+        def mock_fb(sc):
+            return sc.search(
+                agent=agent_name, statuses=[status] if status else None, minutes=minutes
+            )
+
         try:
-            payload = query_rows(spl, django_fallback=django_fb)
+            payload = query_rows(spl, django_fallback=django_fb, mock_rows=mock_fb)
             return json.dumps(payload, indent=2)
         except splunk_client.SearchError as exc:
             return json.dumps({"error": str(exc), "spl": spl}, indent=2)
@@ -193,7 +210,12 @@ if mcp:
             return _django_trace_spans(trace_id)
 
         try:
-            payload = query_rows(spl, django_fallback=django_fb, count=20)
+            payload = query_rows(
+                spl,
+                django_fallback=django_fb,
+                mock_rows=lambda sc: sc.trace(trace_id, limit=20),
+                count=20,
+            )
             rows = payload["results"]
             failed = [r for r in rows if r.get("status") in ("FAILED", "TIMEOUT")]
             return json.dumps(
@@ -227,7 +249,11 @@ if mcp:
         )
 
         try:
-            payload = query_rows(spl, django_fallback=_django_health_summary)
+            payload = query_rows(
+                spl,
+                django_fallback=_django_health_summary,
+                mock_rows=lambda sc: sc.health(minutes),
+            )
             return json.dumps(
                 {
                     "source": payload["source"],

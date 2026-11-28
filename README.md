@@ -123,7 +123,7 @@ index=main sourcetype=agentguard:trace status=FAILED
 ### 4. MCP server
 
 ```bash
-pip install mcp
+pip install "mcp<2"
 SPLUNK_MOCK=1 python mcp_server/server.py
 ```
 

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -14,6 +15,7 @@ if str(ROOT) not in sys.path:
 
 # Force mock Splunk for unit tests
 os.environ["SPLUNK_MOCK"] = "1"
+os.environ.pop("AGENTGUARD_SCENARIO", None)
 
 from seer.correlate import classify_verdict, correlate_window
 from seer.fsm import InvestigationMachine, InvestigationState
@@ -140,14 +142,24 @@ class CorrelateTests(unittest.TestCase):
         )
 
     def test_window_correlation_mock(self):
+        now = time.time()
+        out = correlate_window(
+            agent_name="cpu_monitor",
+            earliest_epoch=now - 3600,
+            latest_epoch=now,
+        )
+        self.assertEqual(out["verdict_hint"], "REGRESSION")
+        self.assertGreater(out["error_count"], 0)
+        self.assertIn("spl", out)
+
+    def test_window_outside_scenario_is_empty(self):
         out = correlate_window(
             agent_name="cpu_monitor",
             earliest_epoch=1_700_000_000,
             latest_epoch=1_700_000_060,
         )
-        self.assertEqual(out["verdict_hint"], "REGRESSION")
-        self.assertGreater(out["error_count"], 0)
-        self.assertIn("spl", out)
+        self.assertEqual(out["verdict_hint"], "CLEAR")
+        self.assertEqual(out["error_count"], 0)
 
 
 class RemediateTests(unittest.TestCase):

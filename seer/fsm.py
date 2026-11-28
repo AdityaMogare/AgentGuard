@@ -262,23 +262,45 @@ def _handle_detect(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
         if agent_name and name != agent_name:
             continue
         if fr >= m.failure_rate_threshold:
-            spiked.append({**row, "failure_rate": fr})
+            spiked.append({**row, "failure_rate": fr, "reason": "failure_rate"})
+
+    # Latency-only regressions never trip the failure threshold; surface agents
+    # with anomalous latency buckets too (after the failure spikes).
+    anomaly = actions.run_anomaly(agent_name=agent_name, minutes=minutes)
+    m.context["detect_anomalies"] = anomaly
+    seen = {s.get("agent_name") for s in spiked}
+    anomalous: Dict[str, int] = {}
+    for row in anomaly.get("anomalies") or []:
+        name = row.get("agent_name")
+        if not name or name in seen or (agent_name and name != agent_name):
+            continue
+        anomalous[name] = anomalous.get(name, 0) + 1
+    for name, count in anomalous.items():
+        spiked.append(
+            {"agent_name": name, "failure_rate": 0.0, "reason": "latency_anomaly", "anomaly_count": count}
+        )
 
     m.context["spiked_agents"] = spiked
     if not spiked:
         detail = (
             f"No failure spike above {m.failure_rate_threshold}% "
-            f"in last {minutes}m — clearing."
+            f"and no latency anomalies in last {minutes}m — clearing."
         )
         m.context["verdict"] = {
             "status": "CLEAR",
             "reason": detail,
             "evidence": rates,
         }
-        return {"spiked_agents": [], "rates": rates}, detail, True
+        return {"spiked_agents": [], "rates": rates, "anomalies": anomaly}, detail, True
 
-    detail = f"Detected {len(spiked)} agent(s) over failure threshold."
-    return {"spiked_agents": spiked, "rates": rates}, detail, False
+    n_fail = sum(1 for s in spiked if s["reason"] == "failure_rate")
+    n_lat = len(spiked) - n_fail
+    detail = (
+        f"Detected {n_fail} agent(s) over failure threshold"
+        + (f" and {n_lat} with latency anomalies" if n_lat else "")
+        + "."
+    )
+    return {"spiked_agents": spiked, "rates": rates, "anomalies": anomaly}, detail, False
 
 
 def _handle_localize(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
@@ -291,11 +313,19 @@ def _handle_localize(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
     traces = actions.search_failures(agent_name=focus, minutes=minutes)
     m.context["focus_agent"] = focus
     m.context["failure_traces"] = traces
-    failed_ids = [
-        r.get("trace_id")
-        for r in (traces.get("results") or [])
-        if r.get("trace_id")
-    ]
+    # Agent and tool spans share a trace_id — count each failing trace once.
+    failed_ids = _unique_trace_ids(traces.get("results") or [])
+    mode = "failures"
+
+    reason = next(
+        (s.get("reason") for s in spiked if s.get("agent_name") == focus), None
+    )
+    if not failed_ids and reason == "latency_anomaly":
+        slow = actions.search_slow(agent_name=focus, minutes=minutes)
+        m.context["slow_traces"] = slow
+        failed_ids = _unique_trace_ids(slow.get("results") or [])
+        mode = "latency"
+    m.context["localize_mode"] = mode
     m.context["trace_ids"] = failed_ids[:20]
 
     if not failed_ids:
@@ -312,13 +342,19 @@ def _handle_localize(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
     tree = actions.explain_failure(primary)
     m.context["primary_trace_id"] = primary
     m.context["span_tree"] = tree
-    detail = f"Localized to agent={focus}, primary_trace={primary}, {len(failed_ids)} failing traces."
+    noun = "failing" if mode == "failures" else "slowest"
+    detail = f"Localized to agent={focus}, primary_trace={primary}, {len(failed_ids)} {noun} traces."
     return {
         "agent_name": focus,
+        "mode": mode,
         "trace_ids": failed_ids,
         "primary_trace_id": primary,
         "span_tree_summary": tree.get("summary"),
     }, detail, False
+
+
+def _unique_trace_ids(rows: List[Dict[str, Any]]) -> List[str]:
+    return list(dict.fromkeys(r["trace_id"] for r in rows if r.get("trace_id")))
 
 
 def _handle_correlate(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:

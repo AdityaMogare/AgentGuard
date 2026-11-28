@@ -164,11 +164,12 @@ def nl_search(question: str, count: int = 50) -> Dict[str, Any]:
     if splunk_client.use_mock():
         from . import anomaly as anomaly_mod
 
+        rows = anomaly_mod.mock_traces()[:count]
         return {
             **conversion,
             "source": "mock",
-            "results": anomaly_mod.mock_traces(),
-            "result_count": 3,
+            "results": rows,
+            "result_count": len(rows),
         }
 
     try:

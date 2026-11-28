@@ -4,41 +4,12 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List, Optional
 
-from . import splunk_client
-
-MOCK_TRACES = [
-    {
-        "agent_name": "cpu_monitor",
-        "status": "FAILED",
-        "latency_ms": "142.5",
-        "error_type": "RuntimeError",
-        "trace_id": "11111111-1111-1111-1111-111111111111",
-        "anomaly_score": "0.91",
-        "is_anomaly": "1",
-    },
-    {
-        "agent_name": "memory_monitor",
-        "status": "SUCCESS",
-        "latency_ms": "18.4",
-        "error_type": "",
-        "trace_id": "22222222-2222-2222-2222-222222222222",
-        "anomaly_score": "0.12",
-        "is_anomaly": "0",
-    },
-    {
-        "agent_name": "disk_monitor",
-        "status": "FAILED",
-        "latency_ms": "210.0",
-        "error_type": "TimeoutError",
-        "trace_id": "33333333-3333-3333-3333-333333333333",
-        "anomaly_score": "0.88",
-        "is_anomaly": "1",
-    },
-]
+from . import fixtures, splunk_client
 
 
 def mock_traces() -> List[Dict[str, Any]]:
-    return list(MOCK_TRACES)
+    """All spans of the active ground-truth scenario (SPLUNK_MOCK=1)."""
+    return fixtures.load_scenario().select()
 
 
 def builtin_anomaly_spl(agent_name: Optional[str] = None, minutes: int = 60) -> str:
@@ -105,10 +76,11 @@ def anomaly_detection(
 ) -> Dict[str, Any]:
     picked = pick_anomaly_spl(agent_name, minutes)
     if picked["engine"] == "mock":
-        rows = mock_traces()
-        anomalies = [r for r in rows if r.get("is_anomaly") == "1"]
+        sc = fixtures.load_scenario()
+        anomalies = sc.anomalies(agent=agent_name, minutes=minutes)
         return {
             "engine": "mock",
+            "scenario": sc.name,
             "spl": picked["spl"],
             "anomalies": anomalies,
             "anomaly_count": len(anomalies),
@@ -137,21 +109,9 @@ def anomaly_detection(
 def failure_rate_analysis(minutes: int = 60) -> Dict[str, Any]:
     spl = failure_rate_spl(minutes)
     if splunk_client.use_mock():
-        agents = ["cpu_monitor", "memory_monitor", "disk_monitor"]
-        rows = []
-        for i, name in enumerate(agents):
-            total = 50 - i * 10
-            failures = 8 - i * 2
-            rows.append(
-                {
-                    "agent_name": name,
-                    "total": str(total),
-                    "failures": str(failures),
-                    "failure_rate": str(round(100 * failures / total, 2)),
-                    "error_types": "RuntimeError" if failures else "",
-                }
-            )
-        return {"spl": spl, "agents": rows, "source": "mock"}
+        sc = fixtures.load_scenario()
+        rows = sc.failure_rates(minutes)
+        return {"spl": spl, "agents": rows, "source": "mock", "scenario": sc.name}
 
     try:
         rows, source = splunk_client.run_search(spl, count=50)
