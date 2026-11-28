@@ -132,12 +132,27 @@ def mltk_density_spl(agent_name: Optional[str] = None, minutes: int = 60) -> str
 
 # -- store ---------------------------------------------------------------------
 
+def _with_raw(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Event searches return the HEC event as ``_raw`` JSON; nested fields like
+    ``attributes.documents`` only survive intact there, so merge it back in."""
+    raw = row.get("_raw")
+    if not isinstance(raw, str) or not raw.startswith("{"):
+        return row
+    try:
+        import json
+
+        event = json.loads(raw)
+    except ValueError:
+        return row
+    return {**row, **event} if isinstance(event, dict) else row
+
+
 class SplunkStore:
     name = "splunk"
 
     def _run(self, spl: str, count: int = 100) -> List[Dict[str, Any]]:
         rows, _ = splunk_client.run_search(spl, count=count)
-        return rows
+        return [_with_raw(r) for r in rows]
 
     def anomaly_engine(self) -> str:
         try:

@@ -45,6 +45,7 @@ def write_analysis(
     if focus:
         claims.append({"type": "agent", "value": focus, "cite": agent_cite})
 
+    stale = (context.get("evidence_chain") or {}).get("stale_document")
     if hint == "REGRESSION":
         if error_type:
             claims.append({"type": "error_type", "value": error_type, "cite": tool_cite})
@@ -65,6 +66,13 @@ def write_analysis(
             + (f" for {error_type}" if error_type else "")
             + "; add timeout/retry bounds and validate inputs before the tool call."
         )
+        if stale:
+            claims.extend(stale_claims(stale))
+            root += " " + stale_sentence(stale)
+            recommendation = (
+                f"Fix retrieval, not the tool: make '{stale['retrieval_name']}' rank {stale['current']} "
+                f"above {stale['used']} (re-index, or filter to the latest version of each document)."
+            )
     elif hint == "DEGRADING":
         if tool_name:
             claims.append({"type": "tool", "value": tool_name, "cite": tool_cite})
@@ -149,6 +157,19 @@ def audit_analysis(
             notes.append(f"{c['result']} {label}={c.get('value')!r}: {c.get('why')}")
     notes.extend(prose_issues)
 
+    stale = (evidence.get("evidence_chain") or {}).get("stale_document")
+    if stale and status == "REGRESSION":
+        backed = {
+            (c.get("type"), str(c.get("value")))
+            for c in checked
+            if c["result"] == "supported"
+        }
+        if ("llm_context", stale["used"]) not in backed or ("retrieved_doc", stale["used"]) not in backed:
+            notes.append(
+                f"Incomplete: the evidence chain shows the LLM answered from stale {stale['used']} "
+                f"(current {stale['current']} ranked #{stale['current_rank']}); the analysis must cite it."
+            )
+
     if hint and status and hint != status and not (
         hint == "UNKNOWN" or status == "UNKNOWN"
     ):
@@ -183,6 +204,25 @@ def audit_analysis(
         "prose_issues": prose_issues,
         "auditor": model or os.environ.get("AGENTGUARD_SEER_AUDITOR", "scaffold"),
     }
+
+
+def stale_claims(stale: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Claims for an evidence chain that ends in a stale retrieved document."""
+    r_cite, l_cite = f"span:{stale['retrieval_span']}", f"span:{stale['llm_span']}"
+    return [
+        {"type": "llm_context", "value": stale["used"], "cite": l_cite},
+        {"type": "retrieved_doc", "value": stale["used"], "rank": stale["used_rank"], "cite": r_cite},
+        {"type": "retrieved_doc", "value": stale["current"], "rank": stale["current_rank"], "cite": r_cite},
+        {"type": "tool", "value": stale["retrieval_name"], "cite": r_cite},
+    ]
+
+
+def stale_sentence(stale: Dict[str, Any]) -> str:
+    return (
+        f"The cause is upstream: the LLM answered from {stale['used']}, which "
+        f"'{stale['retrieval_name']}' ranked #{stale['used_rank']} while the current "
+        f"{stale['current']} ranked #{stale['current_rank']}."
+    )
 
 
 def _count(fld: str, corr: Dict[str, Any], cite: str) -> Dict[str, Any]:

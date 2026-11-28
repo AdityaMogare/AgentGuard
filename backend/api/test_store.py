@@ -81,7 +81,7 @@ class StoreParityTests(TestCase):
 
         anchor = time.time()
         _ingest("tool_timeout", anchor)
-        span = Span.objects.filter(tool_name="shutil.disk_usage").first()
+        span = Span.objects.filter(tool_name="psutil.disk_usage").first()
         self.assertIsNotNone(span.event_time)
         self.assertEqual(span.span_kind, "tool")
         self.assertLess(abs(span.event_time.timestamp() - anchor), 3600)

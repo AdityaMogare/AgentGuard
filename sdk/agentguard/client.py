@@ -2,7 +2,7 @@ import logging
 import queue
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .exporters.base import SpanExporter
 from .exporters.backend import BackendExporter
@@ -31,6 +31,8 @@ class AgentGuardClient:
         self.queue: queue.Queue = queue.Queue(maxsize=10000)
         self.shutdown_event = threading.Event()
         self.worker_thread: Optional[threading.Thread] = None
+        # Optional scrubber applied to every event before export (prompts, docs, PII).
+        self.redact: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None
         self._initialized = True
 
     def add_exporter(self, exporter: SpanExporter) -> None:
@@ -52,6 +54,14 @@ class AgentGuardClient:
             self.worker_thread.join(timeout=timeout)
 
     def log_span(self, event: Dict[str, Any]) -> None:
+        if self.redact is not None:
+            try:
+                event = self.redact(event)
+            except Exception as exc:
+                logger.error("Redaction hook failed; dropping span: %s", exc)
+                return
+            if event is None:  # hook may drop a span entirely
+                return
         try:
             self.queue.put_nowait(event)
         except queue.Full:
@@ -88,10 +98,15 @@ def configure(
     api_key: Optional[str] = None,
     enable_splunk: bool = True,
     enable_backend: bool = True,
+    redact: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
+    exporters: Optional[List[SpanExporter]] = None,
 ) -> AgentGuardClient:
     """
     Configure global client and exporters.
     Reads SPLUNK_HEC_URL / SPLUNK_HEC_TOKEN from env when args omitted.
+
+    ``redact(event) -> event | None`` runs on every span before export (return
+    None to drop it). ``exporters`` adds extra exporters (e.g. OTLPExporter).
     """
     import os
 
@@ -118,6 +133,10 @@ def configure(
 
     if enable_backend and backend:
         client.add_exporter(BackendExporter(api_url=backend, api_key=key))
+
+    for exporter in exporters or []:
+        client.add_exporter(exporter)
+    client.redact = redact
 
     client.start_worker()
     _client = client

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import actions, correlate, publish, remediate, verdict
+from .chain import build_chain
 from .ledger import Ledger
 
 
@@ -342,6 +343,9 @@ def _handle_localize(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
     tree = actions.explain_failure(primary)
     m.context["primary_trace_id"] = primary
     m.context["span_tree"] = tree
+    chain = build_chain(tree.get("spans") or [])
+    if chain:
+        m.context["evidence_chain"] = chain
     noun = "failing" if mode == "failures" else "slowest"
     detail = f"Localized to agent={focus}, primary_trace={primary}, {len(failed_ids)} {noun} traces."
     return {
@@ -350,6 +354,7 @@ def _handle_localize(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
         "trace_ids": failed_ids,
         "primary_trace_id": primary,
         "span_tree_summary": tree.get("summary"),
+        "evidence_chain": chain,
     }, detail, False
 
 
@@ -413,6 +418,7 @@ def _handle_audit(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
         "auditor_ok": audited.get("ok", False),
         "auditor_notes": audited.get("notes"),
         "claims": audited.get("claims") or [],
+        "evidence_chain": m.context.get("evidence_chain"),
         "claim_summary": audited.get("claim_summary"),
         "agent_name": m.context.get("focus_agent"),
         "primary_trace_id": m.context.get("primary_trace_id"),

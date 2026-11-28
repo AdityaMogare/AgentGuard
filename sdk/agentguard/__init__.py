@@ -7,7 +7,7 @@ from .context import (
     new_trace_id,
     trace_context,
 )
-from .tracer import run_agent, trace_agent, trace_tool
+from .tracer import doc_ref, run_agent, trace_agent, trace_llm, trace_retrieval, trace_tool
 
 __all__ = [
     "__version__",
@@ -16,6 +16,9 @@ __all__ = [
     "get_client",
     "trace_agent",
     "trace_tool",
+    "trace_retrieval",
+    "trace_llm",
+    "doc_ref",
     "run_agent",
     "trace_context",
     "ensure_trace_id",

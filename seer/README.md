@@ -36,7 +36,8 @@ python fixtures/build_scenarios.py                         # regenerate after ed
 | Scenario | Expected |
 |----------|----------|
 | `tool_runtime_error` (default) | REGRESSION — `cpu_monitor` / `psutil.cpu_percent` / RuntimeError |
-| `tool_timeout` | REGRESSION — `disk_monitor` / `shutil.disk_usage` / TimeoutError |
+| `tool_timeout` | REGRESSION — `disk_monitor` / `psutil.disk_usage` / TimeoutError |
+| `rag_stale_doc` | REGRESSION — `rag_agent` / `config.apply_threshold` / ValueError, **caused by** stale `kb/disk-policy@v1` from `kb.search` |
 | `latency_degradation` | DEGRADING — `memory_monitor` / `psutil.virtual_memory` |
 | `healthy` | CLEAR |
 
@@ -65,6 +66,10 @@ The writer emits **structured claims**, each with one citation, and renders the 
 
 The auditor (`seer/claims.py`) resolves each cite against evidence the run actually collected (spans, traces, the correlation / error-rollup / anomaly result sets) and marks the claim `supported`, `contradicted`, `unresolved` (cite points at nothing collected) or `uncited`. It also checks the prose: any agent, tool, error type, trace ID or counted number it mentions must be backed by a claim. One non-supported claim or unbacked mention fails the audit.
 
+### Evidence chain
+
+When the failing span has LLM / retrieval siblings, localize walks back from it (`seer/chain.py`): failing tool ← LLM call (its `context_doc_ids`) ← retrieval (ranked documents). If the LLM used a document version while the same retrieval returned a newer version lower down, the verdict says so and cites both spans; the auditor checks `llm_context` / `retrieved_doc` claims against span attributes and rejects an explanation that blames only the tool when the chain shows the upstream cause.
+
 ### Measuring it
 
 ```bash
@@ -73,7 +78,7 @@ SPLUNK_MOCK=1 python -m seer.eval
 
 For every scenario it builds the correct explanation, a faithful paraphrase, and 12 deliberately wrong versions (wrong agent / error / tool, inflated count, made-up trace, missing cite, invented extra entity, prose that contradicts correct claims, wrong status, prose-only, and the fabricated root cause from the original review). It also runs the full pipeline and compares the verdict to the scenario's ground truth. It reports how many wrong explanations were caught, how many correct ones were kept, and how many root causes were right, writes `.agentguard/eval/report.json`, and exits 1 on any miss.
 
-Current result: 48/48 wrong caught, 8/8 correct kept, 4/4 root causes right. The previous auditor caught 8/48.
+Current result: 62/62 wrong caught, 10/10 correct kept, 5/5 root causes right (including the stale-document cause). The Phase 0 auditor caught 8/48.
 
 ## Design notes
 

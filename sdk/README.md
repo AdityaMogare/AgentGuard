@@ -25,6 +25,28 @@ def monitor_cycle():
     return {"cpu": read_cpu()}
 ```
 
+## Retrieval and LLM spans
+
+```python
+from agentguard import trace_agent, trace_llm, trace_retrieval, trace_tool
+
+@trace_retrieval("kb.search")              # records query + ranked documents
+def search(query, top_k=4):
+    return [{"doc_id": "kb/disk-policy", "version": 2, "score": 0.88, "text": "..."}]
+
+@trace_llm(model="gpt-4o-mini")            # records prompt, completion, tokens,
+def answer(prompt, context):               # and context_doc_ids from `context=`
+    return {"completion": "...", "finish_reason": "stop"}
+```
+
+Every span has `span_kind` (`agent` / `tool` / `retrieval` / `llm`), `attributes`
+(retrieval: `query`, `documents[{doc_id, version, score, rank, source, snippet}]`;
+llm: `model`, `prompt`, `completion`, `finish_reason`, `context_doc_ids` as
+`doc_id@vN`) and `code_function` / `code_filepath`.
+
+Scrub or drop spans before export: `agentguard.configure(redact=lambda e: e)` —
+return a modified event, or `None` to drop it.
+
 ## Environment
 
 | Variable | Purpose |

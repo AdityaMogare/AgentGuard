@@ -63,12 +63,17 @@ def run_root_cause(scenarios: List[str]) -> List[Dict[str, Any]]:
             v = result.get("verdict") or {}
             exp = sc.expected
             claims = {c.get("type"): c.get("value") for c in v.get("claims") or []}
+            first_tool = next(
+                (c.get("value") for c in v.get("claims") or [] if c.get("type") == "tool"), None
+            )
             got = {
                 "verdict": v.get("status"),
                 "agent_name": claims.get("agent") if exp["verdict"] != "CLEAR" else None,
-                "tool_name": claims.get("tool"),
+                "tool_name": first_tool,
                 "error_type": claims.get("error_type"),
             }
+            if "root_document" in exp:
+                got["root_document"] = claims.get("llm_context")
             want = {k: exp.get(k) for k in got}
             mismatches = [k for k in got if got[k] != want[k]]
             audited = v.get("auditor_ok", exp["verdict"] == "CLEAR")
@@ -121,7 +126,10 @@ def print_report(aud, rc, summary) -> None:
     for k in kinds:
         line = k.ljust(w)
         for s in scenarios:
-            r = cell[(s, k)]
+            r = cell.get((s, k))
+            if r is None:
+                line += "–".ljust(20)
+                continue
             verb = "accepted" if r["accepted"] else "rejected"
             line += (("✓ " if r["correct"] else "✗ ") + verb).ljust(20)
         print(line)
@@ -133,6 +141,7 @@ def print_report(aud, rc, summary) -> None:
         print(
             f"  {mark} {r['scenario']:<22} {g['verdict']:<11} "
             f"agent={g['agent_name']} tool={g['tool_name']} error={g['error_type']}"
+            + (f" doc={g['root_document']}" if "root_document" in g else "")
             + (f"   MISMATCH {r['mismatches']}" if r["mismatches"] else "")
         )
 

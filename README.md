@@ -189,9 +189,9 @@ Live Splunk: set `SPLUNK_MOCK=0`, `SPLUNK_HEC_*`, `SPLUNK_REST_TOKEN`, optional 
 
 | Path | Purpose |
 |------|---------|
-| `sdk/agentguard/` | SDK: `@trace_agent`, `@trace_tool`, HEC + backend exporters |
+| `sdk/agentguard/` | SDK: `@trace_agent`, `@trace_tool`, `@trace_retrieval`, `@trace_llm`, HEC + backend exporters |
 | `backend/` | Django + DRF span ingest |
-| `demo/` | psutil infrastructure monitors |
+| `demo/` | psutil infrastructure monitors; `demo/agents/rag_agent.py` RAG agent with `--fault stale_doc` |
 | `tracestore/` | Evidence stores: fixture scenarios, Splunk (SPL), Postgres (Django ORM) |
 | `mcp_server/` | MCP tools + AI Assistant NL→SPL |
 | `seer/` | Governed investigation FSM, ledger, correlate, remediate |

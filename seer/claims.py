@@ -41,6 +41,8 @@ _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 _ERROR_TYPE = re.compile(r"\b([A-Z][A-Za-z0-9]*(?:Error|Exception))s?\b")
 _QUOTED = re.compile(r"'([^'\s][^']*)'")
 _DOTTED = re.compile(r"\b([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)\b")
+_DOC_REF = re.compile(r"(?<![\w/.-])([\w.-]+/[\w./-]+@v\d+)\b")
+DOC_TYPES = {"retrieved_doc", "llm_context"}
 _COUNTED = re.compile(
     r"(?<![\w.])(\d+(?:\.\d+)?)\s*(%|ms\b|failing\b|failed\b|failures?\b|errors?\b|"
     r"anomalous\b|anomal(?:y|ies)\b|timeouts?\b|[A-Z][A-Za-z0-9]*(?:Error|Exception)s?\b)"
@@ -153,6 +155,9 @@ def check_claim(claim: Dict[str, Any], idx: EvidenceIndex) -> Dict[str, Any]:
         return {**out, "result": "contradicted", "actual": actual,
                 "why": f"{fld} is {actual}, not {value}"}
 
+    if ctype in DOC_TYPES:
+        return _check_doc_claim(claim, rows, out)
+
     if ctype in ENTITY_FIELDS:
         seen: Set[str] = set()
         for row in rows:
@@ -169,10 +174,39 @@ def check_claim(claim: Dict[str, Any], idx: EvidenceIndex) -> Dict[str, Any]:
     return {**out, "result": "contradicted", "why": f"unknown claim type {ctype!r}"}
 
 
+def _check_doc_claim(claim: Dict[str, Any], rows: List[Dict[str, Any]], out: Dict[str, Any]) -> Dict[str, Any]:
+    """retrieved_doc: the cited retrieval span returned that doc@version (at ``rank``).
+    llm_context: the cited llm span had that doc@version in its context."""
+    from .chain import parse_ref, ref
+
+    value = str(claim.get("value"))
+    span = rows[0] if rows else {}
+    attrs = span.get("attributes") if isinstance(span.get("attributes"), dict) else {}
+    if claim["type"] == "llm_context":
+        ctx = [str(x) for x in attrs.get("context_doc_ids") or []]
+        if not ctx and span.get("span_kind") != "llm":
+            return {**out, "result": "contradicted", "why": f"{claim['cite']} is not an LLM span"}
+        if value in ctx:
+            return {**out, "result": "supported"}
+        return {**out, "result": "contradicted", "actual": ctx,
+                "why": f"{claim['cite']} context was {', '.join(ctx) or 'empty'}, not {value}"}
+    docs = attrs.get("documents") or []
+    doc_id, ver = parse_ref(value)
+    hit = next((d for d in docs if d.get("doc_id") == doc_id and d.get("version") == ver), None)
+    returned = ", ".join(f"{ref(d.get('doc_id'), d.get('version'))}#{d.get('rank')}" for d in docs) or "nothing"
+    if hit is None:
+        return {**out, "result": "contradicted", "why": f"{claim['cite']} returned {returned}, not {value}"}
+    if claim.get("rank") is not None and claim["rank"] != hit.get("rank"):
+        return {**out, "result": "contradicted", "actual": hit.get("rank"),
+                "why": f"{value} was ranked #{hit.get('rank')}, not #{claim['rank']}"}
+    return {**out, "result": "supported"}
+
+
 def check_prose(text: str, claims: Iterable[Dict[str, Any]], idx: EvidenceIndex) -> List[str]:
     """Return issues for prose mentions that no claim backs."""
     claims = list(claims)
     entity_values = {str(c.get("value")) for c in claims if c.get("type") in ENTITY_FIELDS}
+    doc_values = {str(c.get("value")) for c in claims if c.get("type") in DOC_TYPES}
     numeric_values = [c.get("value") for c in claims if c.get("type") == "count"]
     cited = {str(c.get("cite") or "").partition(":")[2] for c in claims}
     issues: List[str] = []
@@ -193,6 +227,10 @@ def check_prose(text: str, claims: Iterable[Dict[str, Any]], idx: EvidenceIndex)
     for name in sorted(idx.agents | idx.tools):
         if re.search(rf"(?<![\w.]){re.escape(name)}(?![\w.])", text):
             need(name, "agent/tool")
+    for m in _DOC_REF.finditer(text):
+        if m.group(1) not in doc_values and m.group(1) not in flagged:
+            flagged.add(m.group(1))
+            issues.append(f"prose mentions document '{m.group(1)}' that no claim backs")
     for m in _UUID.finditer(text):
         if m.group(0) not in cited:
             issues.append(f"prose mentions trace '{m.group(0)}' that no claim cites")

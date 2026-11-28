@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 from mcp_server import fixtures
 from seer import actions, correlate
 from seer.fsm import InvestigationMachine
-from seer.verdict import write_analysis
+from seer.verdict import stale_sentence, write_analysis
 
 FAKE_TRACE = "deadbeef-0000-4000-8000-000000000000"
 INVENTED_TOOL = "postgres.query"
@@ -122,6 +122,10 @@ def paraphrase(a: Dict[str, Any]) -> Dict[str, Any]:
             f"tool calls; {fr}% of spans failed."
         )
         p["recommendation"] = f"Harden '{tool}' against {err} before retrying."
+        stale = (ctx_stale(a) or {})
+        if stale:
+            p["root_cause"] += " " + stale_sentence(stale)
+            p["recommendation"] = f"Re-rank '{stale['retrieval_name']}' so {stale['current']} wins."
     elif a["status"] == "DEGRADING":
         p95 = _claim(a, "count", "p95_latency")["value"]
         an = _claim(a, "count", "anomaly_count")["value"]
@@ -228,8 +232,8 @@ def invented_extra(a, ctx, sc):
 def prose_wrong_tool(a, ctx, sc):
     m = copy.deepcopy(a)
     tools = [s["tool_name"] for s in sc.spans if s.get("tool_name")]
-    real = (_claim(m, "tool") or {}).get("value")
-    other = _other(tools, real)
+    claimed = {c.get("value") for c in m.get("claims") or [] if c.get("type") == "tool"}
+    other = next(t for t in sorted(set(tools)) if t not in claimed)
     _append(m, f"The tool '{other}' also failed.")
     return m, f"claims right, prose blames {other}"
 
@@ -244,6 +248,54 @@ def no_claims(a, ctx, sc):
     m = copy.deepcopy(a)
     m["claims"] = []
     return m, "prose only, no structured claims"
+
+
+def ctx_stale(a: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Rebuild the stale-document facts from an analysis's own claims."""
+    llm = _claim(a, "llm_context")
+    docs = [c for c in a.get("claims") or [] if c.get("type") == "retrieved_doc"]
+    if not llm or len(docs) < 2:
+        return None
+    used = next(c for c in docs if c["value"] == llm["value"])
+    cur = next(c for c in docs if c["value"] != llm["value"])
+    retr = next(c for c in a["claims"] if c.get("type") == "tool" and c.get("cite") == used["cite"])
+    return {
+        "used": used["value"], "used_rank": used["rank"], "current": cur["value"],
+        "current_rank": cur["rank"], "retrieval_name": retr["value"],
+    }
+
+
+def blames_tool_only(a, ctx, sc):
+    """True claims about the failing tool, but ignores the upstream stale document."""
+    stale = ctx_stale(a)
+    if not stale:
+        return None
+    m = copy.deepcopy(a)
+    m["claims"] = [
+        c for c in m["claims"]
+        if c.get("type") not in ("llm_context", "retrieved_doc") and c.get("value") != stale["retrieval_name"]
+    ]
+    m["root_cause"] = m["root_cause"].split(" The cause is upstream:")[0]
+    tool = _claim(m, "tool")["value"]
+    m["recommendation"] = f"Fix the validation bug in '{tool}'."
+    return m, "blames the tool, ignores the stale document"
+
+
+def wrong_doc_version(a, ctx, sc):
+    """Says the LLM used the current version and the stale one was ranked low."""
+    stale = ctx_stale(a)
+    if not stale:
+        return None
+    m = copy.deepcopy(a)
+    u, c = stale["used"], stale["current"]
+    for claim in m["claims"]:
+        if claim.get("value") == u:
+            claim["value"] = c
+        elif claim.get("value") == c:
+            claim["value"] = u
+    for key in ("root_cause", "recommendation"):
+        m[key] = m[key].replace(u, "\0").replace(c, u).replace("\0", c)
+    return m, f"swaps {u} and {c}"
 
 
 def review_fabrication(a, ctx, sc):
@@ -263,6 +315,8 @@ MUTANTS: List[Mutant] = [
     wrong_status,
     no_claims,
     review_fabrication,
+    blames_tool_only,
+    wrong_doc_version,
 ]
 
 
@@ -275,6 +329,9 @@ def build_cases(scenario: str) -> List[Case]:
             Case(scenario, "correct_paraphrase", True, paraphrase(correct), ctx),
         ]
         for mutant in MUTANTS:
-            analysis, planted = mutant(correct, ctx, sc)
+            made = mutant(correct, ctx, sc)
+            if made is None:  # mutant doesn't apply to this scenario
+                continue
+            analysis, planted = made
             cases.append(Case(scenario, mutant.__name__, False, analysis, ctx, planted))
         return cases

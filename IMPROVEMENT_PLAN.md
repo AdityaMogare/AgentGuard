@@ -25,7 +25,7 @@ The auditor eval (Phase 1) needs data whose correct answer is known. Today every
 
 **Changes**
 - New `fixtures/scenarios/*.json`: each scenario is a full span tree (with `trace_id`, `span_id`, `parent_span_id`, `agent_name`, `tool_name`, `action_type`, `status`, `error_type`, `latency_ms`, `timestamp`) **plus an `expected` block**: the agent, error type, failing tool and trace IDs that are the true root cause.
-  - `tool_timeout.json` — `disk_monitor` / `shutil.disk_usage` raises `TimeoutError`
+  - `tool_timeout.json` — `disk_monitor` / `psutil.disk_usage` raises `TimeoutError`
   - `tool_runtime_error.json` — `cpu_monitor` / `psutil.cpu_percent` raises `RuntimeError` (matches `demo/inject_failure.py`)
   - `latency_degradation.json` — no errors, p95 triples
   - `healthy.json` — the investigation should end CLEAR
@@ -103,7 +103,9 @@ When the LLM writer is enabled, it has to return the same structure; free-form p
 
 ---
 
-## Phase 3 — Retrieval and LLM spans + evidence chain
+## Phase 3 — Retrieval and LLM spans + evidence chain ✅ done
+
+> SDK `@trace_retrieval` / `@trace_llm` + `redact` hook; `demo/agents/rag_agent.py`; `rag_stale_doc` scenario; `seer/chain.py` builds the chain in localize; writer adds `llm_context` / `retrieved_doc` claims; auditor checks them against span attributes and rejects tool-only blame when the chain shows a stale document. Eval: 62/62 caught, 10/10 kept, 5/5 root causes. Splunk store merges `_raw` so nested `attributes` survive. Tests: `sdk/test_tracer.py`, `seer/test_chain.py` (incl. live SDK spans from the demo agent).
 
 **3.1 SDK** ([`sdk/agentguard/tracer.py`](sdk/agentguard/tracer.py)):
 - `@trace_retrieval(name)` records `query`, `top_k`, and returned `documents: [{doc_id, score, source, version, snippet}]`.
