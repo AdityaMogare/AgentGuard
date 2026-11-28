@@ -169,7 +169,9 @@ Someone watching the demo needs to *see* the trail, not read JSON.
 
 ---
 
-## Phase 6 — OpenTelemetry export
+## Phase 6 — OpenTelemetry export ✅ done
+
+> `sdk/agentguard/exporters/otlp.py` speaks OTLP/HTTP JSON directly (no `opentelemetry-*` dependency, so no `[otel]` extra was needed); enabled by `OTEL_EXPORTER_OTLP_ENDPOINT` or `configure(otlp_endpoint=)`; batches and flushes on worker stop. Compose: `jaeger` (profile `otel`) and `rag-demo`. Verified against a local OTLP receiver (`sdk/test_otlp.py`); not yet run against a real Jaeger/Langfuse.
 
 **Changes**
 - `sdk/agentguard/exporters/otlp.py`: `OTLPExporter` maps spans to OTel spans using GenAI semantic conventions (`gen_ai.request.model`, `gen_ai.usage.*`, retrieval attributes). `trace_id` and `span_id` are converted to OTel's format.

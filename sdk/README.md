@@ -47,6 +47,13 @@ llm: `model`, `prompt`, `completion`, `finish_reason`, `context_doc_ids` as
 Scrub or drop spans before export: `agentguard.configure(redact=lambda e: e)` —
 return a modified event, or `None` to drop it.
 
+## OpenTelemetry export
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` (e.g. `http://localhost:4318`) — or call
+`configure(otlp_endpoint=...)` — and spans are also sent as OTLP/HTTP JSON to
+Jaeger, Tempo, Langfuse or any OTel collector, with GenAI semantic-convention
+attributes. Headers come from `OTEL_EXPORTER_OTLP_HEADERS`. No extra packages.
+
 ## Environment
 
 | Variable | Purpose |

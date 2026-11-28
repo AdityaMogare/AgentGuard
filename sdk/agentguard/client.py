@@ -52,6 +52,15 @@ class AgentGuardClient:
         self.shutdown_event.set()
         if self.worker_thread:
             self.worker_thread.join(timeout=timeout)
+        self.flush()
+
+    def flush(self) -> None:
+        """Ask batching exporters (e.g. OTLP) to send what they have buffered."""
+        for exporter in self._exporters:
+            try:
+                exporter.flush()
+            except Exception as exc:
+                logger.error("Exporter %s flush failed: %s", type(exporter).__name__, exc)
 
     def log_span(self, event: Dict[str, Any]) -> None:
         if self.redact is not None:
@@ -100,13 +109,19 @@ def configure(
     enable_backend: bool = True,
     redact: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
     exporters: Optional[List[SpanExporter]] = None,
+    enable_otlp: Optional[bool] = None,
+    otlp_endpoint: Optional[str] = None,
 ) -> AgentGuardClient:
     """
     Configure global client and exporters.
     Reads SPLUNK_HEC_URL / SPLUNK_HEC_TOKEN from env when args omitted.
 
     ``redact(event) -> event | None`` runs on every span before export (return
-    None to drop it). ``exporters`` adds extra exporters (e.g. OTLPExporter).
+    None to drop it). ``exporters`` adds extra exporters.
+
+    OTLP (Jaeger, Tempo, Langfuse, any OTel collector): on when ``enable_otlp``
+    is True, or when it is None and ``otlp_endpoint`` / ``OTEL_EXPORTER_OTLP_ENDPOINT``
+    / ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` is set.
     """
     import os
 
@@ -133,6 +148,15 @@ def configure(
 
     if enable_backend and backend:
         client.add_exporter(BackendExporter(api_url=backend, api_key=key))
+
+    from .exporters.otlp import OTLPExporter, resolve_endpoint
+
+    otlp_url = resolve_endpoint(otlp_endpoint)
+    if enable_otlp or (enable_otlp is None and otlp_url):
+        if otlp_url:
+            client.add_exporter(OTLPExporter(endpoint=otlp_url))
+        else:
+            logger.warning("enable_otlp=True but no OTLP endpoint configured.")
 
     for exporter in exporters or []:
         client.add_exporter(exporter)

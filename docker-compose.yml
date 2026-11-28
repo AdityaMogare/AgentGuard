@@ -131,5 +131,37 @@ services:
       api:
         condition: service_healthy
 
+  # RAG agent: retrieval → LLM → tool. FAULT=stale_doc|tool_timeout|none
+  rag-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["demo", "otel"]
+    working_dir: /app
+    entrypoint: ["python", "demo/agents/rag_agent.py"]
+    command: ["--fault", "${FAULT:-stale_doc}", "--runs", "${RUNS:-10}", "--backend-only"]
+    environment:
+      AGENTGUARD_BACKEND_URL: http://api:8001
+      AGENTGUARD_API_KEY: ${AGENTGUARD_API_KEY:-}
+      # Also export OTLP when the otel profile's Jaeger is up (empty = off)
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # OpenTelemetry backend for local viewing: UI http://localhost:16686
+  #   docker compose --profile otel up -d
+  #   OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose run --rm rag-demo
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    profiles: ["otel"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+    restart: unless-stopped
+
 volumes:
   pgdata:

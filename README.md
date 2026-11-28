@@ -1,6 +1,6 @@
 # AgentGuard
 
-**Multi-agent AI observability for Splunk** — instrument agents with a Python SDK, stream spans via HEC, investigate failures with SPL dashboards and an MCP server for Claude.
+**Multi-agent AI observability** — instrument agents (tools, retrieval, LLM calls) with a Python SDK; send spans to Splunk HEC, the AgentGuard API/Postgres, or any OpenTelemetry backend; investigate failures with a governed, auditable loop whose explanations are checked against the evidence.
 
 [![PyPI](https://img.shields.io/pypi/v/agentguard)](https://pypi.org/project/agentguard/)
 
@@ -199,7 +199,7 @@ Live Splunk: set `SPLUNK_MOCK=0`, `SPLUNK_HEC_*`, `SPLUNK_REST_TOKEN`, optional 
 | `splunk_app/` | SPL saved searches, alerts, MLTK setup |
 | `scripts/` | `setup.sh`, `demo.py` hackathon pipeline |
 | `DOCKER.md` | Docker Compose setup for teammates |
-| `docker-compose.yml` | API + PostgreSQL + Redis |
+| `docker-compose.yml` | API + PostgreSQL + Redis; `--profile demo` (agents), `--profile otel` (Jaeger) |
 | `IMPLEMENTATION_PLAN.md` | Full build roadmap |
 
 
