@@ -193,7 +193,9 @@ Someone watching the demo needs to *see* the trail, not read JSON.
 
 ---
 
-## Phase 8 — Walkthrough demo script
+## Phase 8 — Walkthrough demo script ✅ done
+
+> `scripts/walkthrough.py` (`make demo` / `make demo-step` / `docker compose run --rm walkthrough`), `WALKTHROUGH.md`. Built on live SDK spans from the demo agent ingested via `manage.py ingest_spans`, plus `seer audit` (re-audit from a ledger alone, `seer/replay.py`). Act 7 runs in a temporary clone so your repo gets no branches. The walkthrough uses its own SQLite database unless `--database-url` is passed. CI runs it after the tests.
 
 **Changes**
 - `scripts/walkthrough.py`: walks through the demo below step by step. Pause between steps with `--interactive`, or run straight through with `--auto`. Coloured section headers, with each command printed before it runs.
@@ -206,79 +208,12 @@ Someone watching the demo needs to *see* the trail, not read JSON.
 
 # Final walkthrough demo
 
-> About 10 minutes. Uses the commands that exist once Phases 0–8 are done. Zero-setup mode needs only Docker. Splunk is an optional last act.
+Implemented: see **[WALKTHROUGH.md](WALKTHROUGH.md)** for how to run it and what each act shows.
 
-### Setup (once)
 ```bash
-cp .env.docker.example .env
-docker compose up --build -d          # API :8001 + Postgres + Redis
+make demo-step                      # present it, pausing between acts
+make demo                           # straight through
+docker compose run --rm walkthrough # Docker only (acts 1–6)
 ```
 
-### Act 1 — Instrumented agents, healthy baseline  (1 min)
-```bash
-docker compose run --rm demo python demo/agents/rag_agent.py --fault none --runs 20
-```
-Show: `curl localhost:8001/api/v1/agents/` lists runs. Point out that each trace has agent, retrieval, LLM and tool spans.
-
-### Act 2 — Inject a realistic failure  (1 min)
-```bash
-docker compose run --rm demo python demo/agents/rag_agent.py --fault stale_doc --runs 20
-```
-Say: a stale policy doc is being retrieved, so the answer is wrong and the downstream tool call fails.
-
-### Act 3 — Governed investigation, no Splunk  (2 min)
-```bash
-docker compose run --rm demo env AGENTGUARD_STORE=postgres \
-  python -m seer investigate --agent rag_agent --persist --no-hec
-```
-Show:
-- the state-machine steps: detect → localize → correlate → analyze → audit → remediate → publish
-- the verdict names `kb/disk-policy v1` and the evidence chain from the failing tool back to the retrieval
-- the auditor table: every claim **supported**
-
-### Act 4 — Is the trail intact?  (1 min)
-```bash
-python -m seer.verify .agentguard/ledgers/<run_id>.jsonl                  # ok: true
-sed 's/ValueError/TimeoutError/' .agentguard/ledgers/<run_id>.jsonl > /tmp/t.jsonl
-python -m seer.verify /tmp/t.jsonl                                       # ok: false, exit 2
-```
-Say: the hash chain proves nobody edited the record afterwards.
-
-### Act 5 — Is the explanation accurate?  (2 min)
-```bash
-python -m seer audit --ledger .agentguard/ledgers/<run_id>.jsonl \
-  --override-root-cause "apply_threshold timed out calling the disk API"
-```
-Show: the audit **fails**. The tool claim is contradicted by span `t3` (ValueError, not timeout), and the retrieval link is missing.
-```bash
-python -m seer.eval
-```
-Show: the confusion matrix. Every planted wrong explanation is caught, every correct one accepted, and 5/5 scenarios get the right root cause.
-
-### Act 6 — See it  (2 min)
-```bash
-python -m seer report .agentguard/ledgers/<run_id>.jsonl -o report.html && open report.html
-```
-Walk through: timeline → span tree → click a claim to jump to its span → auditor table → integrity badge → remediation diff.
-
-### Act 7 — Fix and confirm  (1 min)
-```bash
-python -m seer investigate --agent rag_agent --apply --branch seer/demo --verify-fix
-```
-Show: the fix goes on a separate branch and the re-run failure rate drops to 0.
-
-### Optional Act 8 — Same thing on Splunk / Claude
-```bash
-docker compose --profile splunk up -d
-AGENTGUARD_STORE=splunk python -m seer investigate --agent rag_agent --persist
-```
-- Show the Splunk dashboard and `sourcetype=agentguard:seer`.
-- In Claude Desktop with the MCP server attached, ask "Why is rag_agent failing?". Claude calls `step()` and walks the same governed path.
-
-### Demo you can run **today** (before any phase lands)
-```bash
-python3 -m venv venv && source venv/bin/activate && pip install requests
-SPLUNK_MOCK=1 python -m unittest seer.test_seer -v
-SPLUNK_MOCK=1 python -m seer investigate --persist --no-hec
-python -m seer.verify .agentguard/ledgers/<run_id>.jsonl
-```
+The commands differ slightly from the original sketch above. Spans come from the real demo agent through `manage.py ingest_spans`, not the HTTP API. The wrong-explanation check is `seer audit <ledger> --root-cause "…"`. Act 7 runs in a temporary clone. The optional Splunk/Claude act is described in WALKTHROUGH.md and is not automated.

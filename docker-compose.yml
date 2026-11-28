@@ -150,6 +150,20 @@ services:
       api:
         condition: service_healthy
 
+  # Guided demo (acts 1–6; act 7 needs a git checkout, so it is skipped in the image).
+  # Uses a throwaway SQLite DB inside the container — the stack's Postgres is untouched.
+  #   docker compose run --rm walkthrough
+  walkthrough:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["demo"]
+    working_dir: /app
+    entrypoint: ["python", "scripts/walkthrough.py"]
+    command: ["--auto"]
+    environment:
+      SPLUNK_MOCK: "0"
+
   # OpenTelemetry backend for local viewing: UI http://localhost:16686
   #   docker compose --profile otel up -d
   #   OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose run --rm rag-demo

@@ -8,6 +8,15 @@
 pip install agentguard
 ```
 
+## See it in 10 minutes
+
+```bash
+pip install -r requirements.txt && pip install -e sdk/
+make demo-step        # guided walkthrough: failure → evidence chain → checked explanation → verified fix
+```
+
+What each act shows: [WALKTHROUGH.md](WALKTHROUGH.md).
+
 ## Architecture
 
 ```mermaid

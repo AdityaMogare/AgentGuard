@@ -115,3 +115,26 @@ class SeerOverPostgresTests(TestCase):
                 self.assertEqual(pg[1], fx[1])
                 if pg[0] != "CLEAR":
                     self.assertTrue(pg[2])
+
+
+class IngestSpansCommandTests(TestCase):
+    def test_ingest_jsonl(self):
+        import json
+        import tempfile
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from .agent_models import Span
+
+        spans = scenario_spans("rag_stale_doc", time.time())
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as fh:
+            fh.write("not json\n")
+            for s in spans:
+                fh.write(json.dumps(s) + "\n")
+        out = StringIO()
+        call_command("ingest_spans", fh.name, "--clear", stdout=out)
+        self.assertIn(f"Ingested {len(spans)} spans", out.getvalue())
+        llm = Span.objects.filter(span_kind="llm").first()
+        self.assertEqual(llm.attributes["context_doc_ids"][0][:14], "kb/disk-policy")
+        self.assertTrue(Span.objects.filter(code_function="demo.agents.rag_agent:search_kb").exists())

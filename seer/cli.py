@@ -95,6 +95,21 @@ def cmd_step(args: argparse.Namespace) -> int:
     return 0 if result.ok or result.refused else 1
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    from seer.replay import reaudit
+
+    out = reaudit(
+        load_ledger_file(args.ledger),
+        root_cause=args.root_cause,
+        recommendation=args.recommendation,
+        status=args.status,
+    )
+    print(json.dumps(out, indent=2, default=str))
+    if not out["ledger_ok"]:
+        return 2
+    return 0 if out["audit"]["ok"] else 3
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     from seer.report import write_report
 
@@ -161,6 +176,15 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--ledger", default=None)
     st.add_argument("--persist", action="store_true")
     st.set_defaults(func=cmd_step)
+
+    aud = sub.add_parser(
+        "audit", help="Re-run the auditor from a ledger alone (optionally on a different explanation)"
+    )
+    aud.add_argument("ledger", help="Path to ledger JSONL")
+    aud.add_argument("--root-cause", default=None, help="Audit this root cause instead of the sealed one")
+    aud.add_argument("--recommendation", default=None)
+    aud.add_argument("--status", default=None, help="Override status (REGRESSION/DEGRADING/CLEAR)")
+    aud.set_defaults(func=cmd_audit)
 
     rep = sub.add_parser("report", help="Render a ledger as a self-contained HTML report")
     rep.add_argument("ledger", help="Path to ledger JSONL")
