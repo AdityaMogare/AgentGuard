@@ -412,6 +412,8 @@ def _handle_audit(m: InvestigationMachine, inputs: Dict[str, Any]) -> tuple:
         "evidence_cites": analysis.get("evidence_cites") or [],
         "auditor_ok": audited.get("ok", False),
         "auditor_notes": audited.get("notes"),
+        "claims": audited.get("claims") or [],
+        "claim_summary": audited.get("claim_summary"),
         "agent_name": m.context.get("focus_agent"),
         "primary_trace_id": m.context.get("primary_trace_id"),
         "correlation": m.context.get("correlation"),

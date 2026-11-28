@@ -52,15 +52,36 @@ python fixtures/build_scenarios.py                         # regenerate after ed
 | `finish` | PUBLISHED | DONE |
 | `clear` | several | DONE |
 
+## How explanations are checked
+
+The writer emits **structured claims**, each with one citation, and renders the prose from them:
+
+```json
+{"type": "tool",  "value": "psutil.cpu_percent", "cite": "span:ad527105d0799b37"}
+{"type": "count", "field": "error_count", "value": 6, "cite": "spl:error_rollup"}
+```
+
+The auditor (`seer/claims.py`) resolves each cite against evidence the run actually collected (spans, traces, the correlation / error-rollup / anomaly result sets) and marks the claim `supported`, `contradicted`, `unresolved` (cite points at nothing collected) or `uncited`. It also checks the prose: any agent, tool, error type, trace ID or counted number it mentions must be backed by a claim. One non-supported claim or unbacked mention fails the audit.
+
+### Measuring it
+
+```bash
+SPLUNK_MOCK=1 python -m seer.eval
+```
+
+For every scenario it builds the correct explanation, a faithful paraphrase, and 12 deliberately wrong versions (wrong agent / error / tool, inflated count, made-up trace, missing cite, invented extra entity, prose that contradicts correct claims, wrong status, prose-only, and the fabricated root cause from the original review). It also runs the full pipeline and compares the verdict to the scenario's ground truth. It reports how many wrong explanations were caught, how many correct ones were kept, and how many root causes were right, writes `.agentguard/eval/report.json`, and exits 1 on any miss.
+
+Current result: 48/48 wrong caught, 8/8 correct kept, 4/4 root causes right. The previous auditor caught 8/48.
+
 ## Design notes
 
 - **SPL is never model-authored** — `seer/correlate.py` builds windowed queries from wall-clock epochs.
-- **Verdict hint is deterministic** from correlation numbers; the writer only narrates; an independent auditor checks citations.
+- **Verdict hint is deterministic** from correlation numbers; the writer only narrates; an independent auditor checks every claim against the evidence it cites (below).
 - **Remediation** emits structured edits, re-parses with `ast`, then renders a unified diff (`dry_run=True` by default).
 - Optional LLM enrichment: `AGENTGUARD_SEER_LLM=1` + `OPENAI_API_KEY`.
 
 ## Tests
 
 ```bash
-SPLUNK_MOCK=1 python -m unittest seer.test_seer seer.test_fixtures -v
+SPLUNK_MOCK=1 python -m unittest seer.test_seer seer.test_fixtures seer.test_claims -v
 ```

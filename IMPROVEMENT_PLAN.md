@@ -40,7 +40,9 @@ The auditor eval (Phase 1) needs data whose correct answer is known. Today every
 
 ---
 
-## Phase 1 — Claim-checking auditor + accuracy eval
+## Phase 1 — Claim-checking auditor + accuracy eval ✅ done
+
+> Implemented in `seer/claims.py` (evidence index + claim/prose checks), `seer/verdict.py` (writer emits claims, auditor uses them) and `seer/eval/`. Result: 48/48 planted mistakes caught (old auditor: 8/48), 8/8 correct explanations kept, 4/4 root causes right. Tests: `seer/test_claims.py`.
 
 This is the main answer to "how did you check whether the explanation was accurate?"
 

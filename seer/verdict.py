@@ -11,49 +11,65 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
+from . import claims as claims_mod
+
 
 def write_analysis(
     context: Dict[str, Any],
     model: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Draft root-cause analysis. Model hint is optional; scaffold is authoritative."""
+    """Draft root-cause analysis as structured claims + prose rendered from them.
+
+    The scaffold is authoritative. An optional LLM may reword the prose, but the
+    auditor checks that prose against the claims, so it can't add facts.
+    """
     corr = context.get("correlation") or {}
     tree = context.get("span_tree") or {}
     focus = context.get("focus_agent")
     primary = context.get("primary_trace_id")
     hint = corr.get("verdict_hint") or "UNKNOWN"
     top = corr.get("top_error") or {}
+    spans = tree.get("spans") or []
     failed_spans = tree.get("failed_spans") or []
 
-    error_type = top.get("error_type") or _first(failed_spans, "error_type") or "unknown"
+    error_type = top.get("error_type") or _first(failed_spans, "error_type") or ""
     tool_name = top.get("tool_name") or _first(failed_spans, "tool_name") or ""
     if not tool_name and hint == "DEGRADING":
-        tool_name = _slowest_tool(tree.get("spans") or []) or ""
+        tool_name = _slowest_tool(spans) or ""
 
-    cites: List[str] = []
-    if primary:
-        cites.append(f"trace:{primary}")
+    tool_span = _tool_span(spans, tool_name, failing=hint == "REGRESSION")
+    tool_cite = f"span:{tool_span['span_id']}" if tool_span else (f"trace:{primary}" if primary else None)
+    agent_cite = f"trace:{primary}" if primary else ("spl:correlation" if corr.get("spl") else None)
+
+    claims: List[Dict[str, Any]] = []
     if focus:
-        cites.append(f"agent:{focus}")
-    if corr.get("spl"):
-        cites.append("spl:correlation_window")
-    if corr.get("anomaly_count"):
-        cites.append(f"anomaly_count:{corr.get('anomaly_count')}")
+        claims.append({"type": "agent", "value": focus, "cite": agent_cite})
 
     if hint == "REGRESSION":
+        if error_type:
+            claims.append({"type": "error_type", "value": error_type, "cite": tool_cite})
+        if tool_name:
+            claims.append({"type": "tool", "value": tool_name, "cite": tool_cite})
+        claims.append(_count("error_count", corr, "spl:error_rollup"))
+        claims.append(_count("failure_rate", corr, "spl:correlation"))
         root = (
             f"Agent '{focus}' shows a server-side regression: "
             f"{corr.get('error_count', 0)} failing tool calls "
-            f"({corr.get('failure_rate', 0)}% failure rate) "
-            f"dominated by {error_type}"
+            f"({corr.get('failure_rate', 0)}% failure rate)"
+            + (f" dominated by {error_type}" if error_type else "")
             + (f" in tool '{tool_name}'" if tool_name else "")
             + "."
         )
         recommendation = (
-            f"Inspect tool '{tool_name or 'unknown'}' error handling for {error_type}; "
-            "add timeout/retry bounds and validate inputs before the tool call."
+            (f"Inspect tool '{tool_name}' error handling" if tool_name else "Inspect the failing tool's error handling")
+            + (f" for {error_type}" if error_type else "")
+            + "; add timeout/retry bounds and validate inputs before the tool call."
         )
     elif hint == "DEGRADING":
+        if tool_name:
+            claims.append({"type": "tool", "value": tool_name, "cite": tool_cite})
+        claims.append(_count("p95_latency", corr, "spl:correlation"))
+        claims.append(_count("anomaly_count", corr, "spl:anomaly"))
         root = (
             f"Agent '{focus}' is degrading: p95 latency "
             f"{corr.get('p95_latency')}ms with {corr.get('anomaly_count', 0)} "
@@ -66,16 +82,23 @@ def write_analysis(
             "cap concurrency and cache repeated lookups."
         )
     else:
-        root = f"No clear regression for agent '{focus}' in the investigation window."
+        root = (
+            f"No clear regression for agent '{focus}' in the investigation window."
+            if focus
+            else "No clear regression in the investigation window."
+        )
         recommendation = "Continue monitoring; no remediation required."
 
-    proposed = _propose_edits(context, error_type=error_type, tool_name=tool_name, hint=hint)
+    proposed = _propose_edits(
+        context, error_type=error_type or "unknown", tool_name=tool_name, hint=hint
+    )
 
     draft = {
         "status": hint,
         "root_cause": root,
         "recommendation": recommendation,
-        "evidence_cites": cites,
+        "claims": claims,
+        "evidence_cites": sorted({c["cite"] for c in claims if c.get("cite")}),
         "evidence": {
             "failure_rate": corr.get("failure_rate"),
             "error_count": corr.get("error_count"),
@@ -102,39 +125,40 @@ def audit_analysis(
     evidence: Dict[str, Any],
     model: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Independent groundedness check — refuses uncited or contradicted claims."""
+    """Independent check: every claim must match the evidence it cites, and the
+    prose may only mention what the claims establish."""
     corr = evidence.get("correlation") or {}
     hint = corr.get("verdict_hint")
     status = analysis.get("status")
-    cites = analysis.get("evidence_cites") or []
+    claims_in = analysis.get("claims") or []
     notes: List[str] = []
-    ok = True
     reject_run = False
 
-    if not cites:
-        ok = False
-        notes.append("Analysis has no evidence citations.")
+    idx = claims_mod.EvidenceIndex.from_context(evidence)
+    checked = [claims_mod.check_claim(c, idx) for c in claims_in]
+    prose = " ".join(
+        str(analysis.get(k) or "") for k in ("root_cause", "recommendation")
+    )
+    prose_issues = claims_mod.check_prose(prose, claims_in, idx)
+
+    if not claims_in:
+        notes.append("Analysis has no structured claims.")
+    for c in checked:
+        if c["result"] != "supported":
+            label = c.get("field") or c.get("type")
+            notes.append(f"{c['result']} {label}={c.get('value')!r}: {c.get('why')}")
+    notes.extend(prose_issues)
 
     if hint and status and hint != status and not (
         hint == "UNKNOWN" or status == "UNKNOWN"
     ):
-        ok = False
         notes.append(f"Status '{status}' disagrees with correlation hint '{hint}'.")
 
-    # Numeric claims must not invent errors when correlation says zero
-    root = analysis.get("root_cause") or ""
-    if (corr.get("error_count") or 0) == 0 and re.search(
-        r"\b\d+\s+fail", root, re.I
-    ):
-        ok = False
-        notes.append("Narrative claims failures but correlation error_count=0.")
-
     if hint == "CLEAR" and status in ("REGRESSION", "DEGRADING"):
-        ok = False
         reject_run = True
         notes.append("Cannot page on CLEAR correlation.")
 
-    # Optional second model
+    # Optional second model — can only add rejections, never approve.
     llm = _maybe_llm_enrich(
         {"analysis": analysis, "correlation": corr},
         evidence,
@@ -142,16 +166,40 @@ def audit_analysis(
         model=model or os.environ.get("AGENTGUARD_SEER_AUDITOR"),
     )
     if llm and llm.get("ok") is False:
-        ok = False
         notes.append(llm.get("notes") or "LLM auditor rejected analysis.")
 
+    ok = not notes
+    summary = {
+        r: sum(1 for c in checked if c["result"] == r)
+        for r in ("supported", "contradicted", "unresolved", "uncited")
+    }
     return {
         "ok": ok,
         "reject_run": reject_run,
         "notes": "; ".join(notes) if notes else "Grounded.",
         "status": status if ok else hint or status,
+        "claims": checked,
+        "claim_summary": summary,
+        "prose_issues": prose_issues,
         "auditor": model or os.environ.get("AGENTGUARD_SEER_AUDITOR", "scaffold"),
     }
+
+
+def _count(fld: str, corr: Dict[str, Any], cite: str) -> Dict[str, Any]:
+    return {"type": "count", "field": fld, "value": corr.get(fld), "cite": cite}
+
+
+def _tool_span(
+    spans: List[Dict[str, Any]], tool_name: str, *, failing: bool
+) -> Optional[Dict[str, Any]]:
+    """Span to cite for a tool claim: the failing (or slowest) call of that tool."""
+    cands = [s for s in spans if tool_name and s.get("tool_name") == tool_name and s.get("span_id")]
+    if failing:
+        bad = [s for s in cands if s.get("status") in ("FAILED", "TIMEOUT")]
+        cands = bad or cands
+    if not cands:
+        return None
+    return max(cands, key=lambda s: float(s.get("latency_ms") or 0))
 
 
 def _propose_edits(
@@ -233,7 +281,9 @@ def _maybe_llm_enrich(
         use_model = model or os.environ.get("AGENTGUARD_SEER_MODEL", "gpt-4o-mini")
         prompt = (
             f"You are the {role} for AgentGuard seer. "
-            "Respond with JSON only. Stay grounded in the evidence; do not invent metrics.\n"
+            "Respond with JSON only. Stay grounded in the evidence; do not invent metrics. "
+            "Writers: reword root_cause/recommendation only; mention no agent, tool, error "
+            "type, trace or number that is not in CLAIMS.\n"
             f"DRAFT/INPUT:\n{json.dumps(draft, default=str)[:6000]}\n"
             f"CONTEXT_KEYS:\n{json.dumps(list(context.keys()))}"
         )
