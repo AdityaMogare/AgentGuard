@@ -182,7 +182,9 @@ Someone watching the demo needs to *see* the trail, not read JSON.
 
 ---
 
-## Phase 7 — Hygiene
+## Phase 7 — Hygiene ✅ done
+
+> `seer/llm.py`: provider-agnostic (Anthropic or OpenAI over HTTPS, defaults in one table, `AGENTGUARD_SEER_PROVIDER`/`_MODEL`); unknown-model costs are 0 with `AGENTGUARD_MODEL_PRICING` overrides; TLS verification on by default everywhere (`SPLUNK_VERIFY_SSL=0` opts out), global urllib3 warning suppression removed; `scripts/test_all.sh` + `.github/workflows/ci.yml` (backend tests on Postgres 16, eval report uploaded). Ledger head hash was already in the HEC event and is now in `report.html`. Not touched: the legacy `sdk/promptops` package and `backend/api/eval_engine` (PromptOps). The CI workflow has not run on GitHub yet. Tests: `seer/test_hygiene.py`.
 
 - **Model names:** stop hard-coding `gpt-4o-mini` in [`seer/verdict.py`](seer/verdict.py) and [`sdk/agentguard/tracer.py`](sdk/agentguard/tracer.py). Read them from config. Use a provider-agnostic LLM client (OpenAI-compatible or Anthropic via `AGENTGUARD_SEER_PROVIDER`). Look up costs in a table keyed by model, and record 0 for unknown models instead of guessing.
 - **SSL:** `SPLUNK_VERIFY_SSL` and the HEC exporter `verify_ssl` default to **on**. Remove the global `urllib3.disable_warnings` in [`splunk_hec.py`](sdk/agentguard/exporters/splunk_hec.py).

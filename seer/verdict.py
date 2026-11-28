@@ -12,7 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from . import claims as claims_mod
-from . import fixes
+from . import fixes, llm
 
 
 def write_analysis(
@@ -186,7 +186,7 @@ def audit_analysis(
         {"analysis": analysis, "correlation": corr},
         evidence,
         role="auditor",
-        model=model or os.environ.get("AGENTGUARD_SEER_AUDITOR"),
+        model=model or os.environ.get("AGENTGUARD_SEER_AUDITOR") or None,
     )
     if llm and llm.get("ok") is False:
         notes.append(llm.get("notes") or "LLM auditor rejected analysis.")
@@ -266,32 +266,23 @@ def _maybe_llm_enrich(
     role: str,
     model: Optional[str],
 ) -> Optional[Dict[str, Any]]:
-    """Optional OpenAI-compatible enrichment. Failures return None (scaffold wins)."""
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not api_key or os.environ.get("AGENTGUARD_SEER_LLM", "0") != "1":
+    """Optional LLM pass (see ``seer.llm``). Failures return None (scaffold wins)."""
+    if not llm.enabled():
         return None
-    try:
-        from openai import OpenAI
-
-        client = OpenAI(api_key=api_key)
-        use_model = model or os.environ.get("AGENTGUARD_SEER_MODEL", "gpt-4o-mini")
-        prompt = (
-            f"You are the {role} for AgentGuard seer. "
-            "Respond with JSON only. Stay grounded in the evidence; do not invent metrics. "
-            "Writers: reword root_cause/recommendation only; mention no agent, tool, error "
-            "type, trace or number that is not in CLAIMS.\n"
-            f"DRAFT/INPUT:\n{json.dumps(draft, default=str)[:6000]}\n"
-            f"CONTEXT_KEYS:\n{json.dumps(list(context.keys()))}"
+    if role == "writer":
+        task = (
+            "Reword root_cause and recommendation for an on-call engineer. Return "
+            '{"root_cause": str, "recommendation": str}. Mention no agent, tool, error '
+            "type, document, trace ID or number that is not in CLAIMS."
         )
-        resp = client.chat.completions.create(
-            model=use_model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0,
-            response_format={"type": "json_object"},
+    else:
+        task = (
+            "Check the analysis against the correlation evidence. Return "
+            '{"ok": bool, "notes": str}; ok=false only for a concrete contradiction.'
         )
-        text = resp.choices[0].message.content or "{}"
-        data = json.loads(text)
-        data["model"] = use_model
-        return data
-    except Exception:
-        return None
+    prompt = (
+        f"You are the {role} for AgentGuard seer. Stay grounded in the evidence. {task}\n"
+        f"INPUT:\n{json.dumps(draft, default=str)[:6000]}\n"
+        f"CONTEXT_KEYS: {json.dumps(sorted(context.keys()))}"
+    )
+    return llm.complete_json(prompt, model=model)

@@ -90,7 +90,7 @@ Current result: 62/62 wrong caught, 10/10 correct kept, 5/5 root causes right (i
 - **Verdict hint is deterministic** from correlation numbers; the writer only narrates; an independent auditor checks every claim against the evidence it cites (below).
 - **Remediation targets the code that failed** (`seer/fixes.py`): the failing span's `code_function`/`code_filepath` (or, for a stale document, the retrieval function). Fixes are a helper added after the imports plus a decorator placed directly above `def` (AST-located, re-parsed, rendered as a diff; `dry_run=True` by default): bounded retry for transient errors, latest-version-only retrieval for stale documents, a latency-budget warning for slowdowns. Validation errors get no code edit — the tool was right to reject the input.
 - **`--apply [--branch NAME] [--verify-fix]`** commits the fix on a new branch through a temporary git worktree (your checkout is never touched). `--verify-fix` re-runs a reproduction harness on HEAD and on the branch and reports failures before/after; it exists for the demo RAG agent and is reported as skipped elsewhere.
-- Optional LLM enrichment: `AGENTGUARD_SEER_LLM=1` + `OPENAI_API_KEY`.
+- Optional LLM enrichment: `AGENTGUARD_SEER_LLM=1` + `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (`AGENTGUARD_SEER_PROVIDER`, `AGENTGUARD_SEER_MODEL` to choose; defaults in `seer/llm.py`). The claim auditor checks whatever the model writes.
 
 ## Tests
 

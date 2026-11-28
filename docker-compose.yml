@@ -52,7 +52,7 @@ services:
       SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:-}
       SPLUNK_HOST: ${SPLUNK_HOST:-https://host.docker.internal:8089}
       SPLUNK_REST_TOKEN: ${SPLUNK_REST_TOKEN:-}
-      SPLUNK_VERIFY_SSL: ${SPLUNK_VERIFY_SSL:-0}
+      SPLUNK_VERIFY_SSL: ${SPLUNK_VERIFY_SSL:-1}  # set 0 only for a local self-signed Splunk
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-in-production}
       DEBUG: ${DEBUG:-1}
     extra_hosts:

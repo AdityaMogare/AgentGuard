@@ -102,7 +102,7 @@ def configure(
     splunk_hec_url: Optional[str] = None,
     splunk_hec_token: Optional[str] = None,
     splunk_index: str = "main",
-    splunk_verify_ssl: bool = True,
+    splunk_verify_ssl: Optional[bool] = None,
     backend_url: Optional[str] = "http://localhost:8001",
     api_key: Optional[str] = None,
     enable_splunk: bool = True,
@@ -133,6 +133,9 @@ def configure(
     hec_token = splunk_hec_token or os.environ.get("SPLUNK_HEC_TOKEN")
     backend = backend_url or os.environ.get("AGENTGUARD_BACKEND_URL", "http://localhost:8001")
     key = api_key or os.environ.get("AGENTGUARD_API_KEY")
+
+    if splunk_verify_ssl is None:  # on unless SPLUNK_VERIFY_SSL=0 (local self-signed Splunk)
+        splunk_verify_ssl = os.environ.get("SPLUNK_VERIFY_SSL", "1").strip().lower() not in ("0", "false", "no")
 
     if enable_splunk and hec_url and hec_token:
         client.add_exporter(

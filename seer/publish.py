@@ -4,10 +4,18 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .ledger import Ledger
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from mcp_server import splunk_client  # noqa: E402
+
+from .ledger import Ledger  # noqa: E402
 
 logger = logging.getLogger("agentguard.seer")
 
@@ -91,7 +99,7 @@ def _emit_hec(events: list[Dict[str, Any]]) -> tuple[int, Optional[str]]:
         return _emit_hec_raw(events, hec_url, hec_token)
 
     index = os.environ.get("SPLUNK_INDEX", "main")
-    verify = os.environ.get("SPLUNK_VERIFY_SSL", "0").strip() == "1"
+    verify = splunk_client.verify_ssl()
     exporter = SplunkHECExporter(
         hec_url=hec_url,
         hec_token=hec_token,
@@ -129,7 +137,7 @@ def _emit_hec_raw(
         "Content-Type": "application/json",
     }
     index = os.environ.get("SPLUNK_INDEX", "main")
-    verify = os.environ.get("SPLUNK_VERIFY_SSL", "0").strip() == "1"
+    verify = splunk_client.verify_ssl()
     n = 0
     for ev in events:
         payload = {

@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agentguard
+          POSTGRES_PASSWORD: agentguard
+          POSTGRES_DB: agentguard
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agentguard"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Backend tests (incl. Postgres TraceStore parity) run on real Postgres.
+      DATABASE_URL: postgresql://agentguard:agentguard@localhost:5432/agentguard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt && pip install -e sdk/
+      - run: scripts/test_all.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: .agentguard/eval/report.json

@@ -186,6 +186,14 @@ Layers added for demo day:
 
 Live Splunk: set `SPLUNK_MOCK=0`, `SPLUNK_HEC_*`, `SPLUNK_REST_TOKEN`, optional `SPLUNK_AI_ASSISTANT_ENABLED=1`.
 
+## Tests
+
+```bash
+scripts/test_all.sh        # seer, tracestore, SDK, backend, and the explanation-accuracy eval
+```
+
+CI (`.github/workflows/ci.yml`) runs the same script with the backend on Postgres.
+
 ## Repo layout
 
 | Path | Purpose |
