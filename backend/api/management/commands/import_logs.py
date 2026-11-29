@@ -11,14 +11,13 @@ accepts dotted paths for nested fields (``--map error_type=error.type``).
 Records go through the same ingest path as the HTTP API. See api/log_import.py.
 """
 import json
-import math
 import sys
 import time
 
 from django.core.management.base import BaseCommand, CommandError
 
 from api.agent_models import AgentRun
-from api.log_import import ALIASES, convert, read_records
+from api.log_import import ALIASES, convert, read_records, summarize
 from api.span_service import SpanValidationError, upsert_span
 
 
@@ -82,29 +81,21 @@ class Command(BaseCommand):
         self._summary(result, len(records), bad)
 
     def _summary(self, result, n_records, bad):
-        events = result.events
-        traces = {e["trace_id"] for e in events}
-        agents = sorted({e["agent_name"] for e in events})
-        failed = sum(e["status"] != "SUCCESS" for e in events if e["span_kind"] != "agent")
-        stamps = [e["timestamp"] for e in events if e.get("timestamp") is not None]
+        info = summarize(result, n_records, rejected=bad)
         self.stdout.write(self.style.SUCCESS(
-            f"Imported {len(events) - bad} spans in {len(traces)} runs from {n_records} records"
-            + (f" ({len(result.skipped)} records skipped)" if result.skipped else "")
+            f"Imported {info['spans']} spans in {info['runs']} runs from {n_records} records"
+            + (f" ({info['skipped_count']} records skipped)" if info["skipped_count"] else "")
             + (f" ({bad} rejected)" if bad else "")
         ))
-        if result.synthesized_roots:
-            self.stdout.write(f"Added a root agent span to {result.synthesized_roots} runs that had none.")
-        self.stdout.write(f"Agents: {', '.join(agents)} · failing steps: {failed}")
-        if stamps:
-            oldest = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(min(stamps)))
-            newest = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(max(stamps)))
-            minutes = max(60, math.ceil((time.time() - min(stamps)) / 60) + 5)
-            self.stdout.write(f"Time range: {oldest} → {newest}")
+        if info["synthesized_roots"]:
+            self.stdout.write(f"Added a root agent span to {info['synthesized_roots']} runs that had none.")
+        self.stdout.write(f"Agents: {', '.join(info['agents'])} · failing steps: {info['failing_steps']}")
+        if info["oldest"]:
+            self.stdout.write(f"Time range: {info['oldest']} → {info['newest']}")
         else:
-            minutes = 60
             self.stdout.write("No timestamps found: spans are dated by import time.")
         self.stdout.write(
             "Investigate (from the repo root, same DATABASE_URL):\n"
-            f"  AGENTGUARD_STORE=postgres python -m seer investigate --agent {agents[0]} "
-            f"--minutes {minutes} --no-hec --report report.html"
+            f"  AGENTGUARD_STORE=postgres python -m seer investigate --agent {info['agents'][0]} "
+            f"--minutes {info['suggested_minutes']} --no-hec --report report.html"
         )

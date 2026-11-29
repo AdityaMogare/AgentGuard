@@ -59,6 +59,11 @@ class HasScopeAgentsRead(HasScope):
     message = "Valid credentials with agents:read required."
 
 
+class HasScopeInvestigationsRun(HasScope):
+    scope = "investigations:run"
+    message = "Valid credentials with investigations:run required."
+
+
 class HasScopeAlertsWrite(HasScope):
     scope = "alerts:write"
     message = "Valid Api-Key with alerts:write required."

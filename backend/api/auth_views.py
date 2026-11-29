@@ -37,7 +37,7 @@ class SDKKeyListCreateView(APIView):
 
     def post(self, request):
         name = (request.data.get("name") or "sdk-key").strip()[:100]
-        scopes = request.data.get("scopes") or ["spans:write", "agents:read"]
+        scopes = request.data.get("scopes") or ["spans:write", "agents:read", "investigations:run"]
         if not isinstance(scopes, list):
             return Response({"error": "scopes must be a list"}, status=400)
 
