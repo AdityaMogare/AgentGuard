@@ -71,6 +71,28 @@ You get the root cause, every claim with the span it cites and whether it checke
 
 Already using something else? Spans can go to **Splunk** (`SPLUNK_HEC_URL`, `SPLUNK_HEC_TOKEN`, then `AGENTGUARD_STORE=splunk`) or to **Langfuse / Jaeger / Tempo** over OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`), at the same time. Claude can query it through the MCP server (`python mcp_server/server.py`).
 
+## Run it on logs from another system
+
+Got logs from an agent that isn't instrumented: a CSV, JSON lines or a JSON export? `import_logs` converts and ingests them, so you can investigate data AgentGuard has never seen.
+
+```bash
+cd backend
+export DATABASE_URL=sqlite:////tmp/their_data.sqlite3     # keep it apart from other data
+../venv/bin/python manage.py migrate
+../venv/bin/python manage.py import_logs ../fixtures/import_samples/billing_agent.csv --shift-to-now \
+    --agent-name billing_agent --map trace_id=session --map span_id=step_no --map tool_name=step \
+    --map status=outcome --map timestamp=started_at --map error_type=err
+cd ..
+AGENTGUARD_STORE=postgres venv/bin/python -m seer investigate --agent billing_agent --no-hec --report report.html
+```
+
+- **One record = one step** an agent took. Only a run/trace ID is required. The agent name can come from `--agent-name`.
+- **Common field names are picked up automatically** (`traceId`, `run_id`, `duration_ms`, `@timestamp`, `status`, …). Use `--map ours=theirs` for the rest; dotted paths reach nested fields (`--map error_type=error.type`). Ours: `trace_id span_id parent_span_id agent_name span_kind tool_name status error_type latency_ms timestamp attributes input output`.
+- **Normalized for you:** IDs that aren't UUIDs, ISO or epoch (s/ms/µs/ns) timestamps, status words, HTTP and OpenTelemetry status codes. Runs with no agent-level record get one added.
+- **`--dry-run`** prints the converted spans without writing anything. Check the mapping with it first.
+- **Time window:** investigations look back from now (`--minutes`, default 60). Either `--shift-to-now` (moves the newest event to now, keeping the spacing; good for demos), or keep real times and use the `--minutes` value the import prints.
+- **What to expect:** failing tools, error types, timeouts and latency regressions, each claim checked against their data. Tracing a failure back to a retrieved document needs `attributes` with the documents and LLM context. No code fix is proposed, because imported logs don't record which code ran.
+
 ## Why AgentGuard (vs Langfuse, LangSmith, Datadog…)
 
 Langfuse, LangSmith and APM tools are good at **showing** you traces: dashboards, prompt management, datasets, LLM-as-judge evals. When something breaks, a person still reads the traces and decides what went wrong — or asks an LLM, which will give a confident answer whether or not it is right.
