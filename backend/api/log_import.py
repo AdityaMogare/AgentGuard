@@ -330,3 +330,27 @@ def _add_roots(events: List[Dict[str, Any]]) -> int:
         })
         added += 1
     return added
+
+
+def summarize(result: ImportResult, n_records: int, rejected: int = 0, now: Optional[float] = None) -> Dict[str, Any]:
+    """Counts, time range and the investigation window that covers the data."""
+    import math
+    import time as _time
+
+    now = _time.time() if now is None else now
+    events = result.events
+    stamps = [e["timestamp"] for e in events if e.get("timestamp") is not None]
+    iso = lambda t: datetime.fromtimestamp(t, tz=timezone.utc).isoformat().replace("+00:00", "Z")  # noqa: E731
+    return {
+        "records": n_records,
+        "spans": len(events) - rejected,
+        "runs": len({e["trace_id"] for e in events}),
+        "agents": sorted({e["agent_name"] for e in events}),
+        "failing_steps": sum(e["status"] != "SUCCESS" for e in events if e["span_kind"] != "agent"),
+        "synthesized_roots": result.synthesized_roots,
+        "skipped_count": len(result.skipped),
+        "skipped": result.skipped[:20],
+        "oldest": iso(min(stamps)) if stamps else None,
+        "newest": iso(max(stamps)) if stamps else None,
+        "suggested_minutes": max(60, math.ceil((now - min(stamps)) / 60) + 5) if stamps else 60,
+    }

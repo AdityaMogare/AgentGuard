@@ -93,6 +93,39 @@ AGENTGUARD_STORE=postgres venv/bin/python -m seer investigate --agent billing_ag
 - **Time window:** investigations look back from now (`--minutes`, default 60). Either `--shift-to-now` (moves the newest event to now, keeping the spacing; good for demos), or keep real times and use the `--minutes` value the import prints.
 - **What to expect:** failing tools, error types, timeouts and latency regressions, each claim checked against their data. Tracing a failure back to a retrieved document needs `attributes` with the documents and LLM context. No code fix is proposed, because imported logs don't record which code ran.
 
+## Use it over HTTP (any language, no Python)
+
+The backend is a REST API, so anyone can try AgentGuard with `curl`. Start it with `docker compose up --build -d`, or with `cd backend && ../venv/bin/python manage.py migrate && ../venv/bin/python manage.py runserver 8001`. Then:
+
+```bash
+# 1. Upload logs (or send steps live from your agent: POST /api/v1/spans/ingest/)
+curl -X POST localhost:8001/api/v1/logs/import/ -F file=@fixtures/import_samples/billing_agent.csv \
+  -F agent_name=billing_agent -F shift_to_now=true \
+  -F map="trace_id=session,span_id=step_no,tool_name=step,status=outcome,timestamp=started_at,error_type=err"
+
+# 2. Investigate: returns root cause, every claim with its check, and the steps taken
+curl -X POST localhost:8001/api/v1/investigations/ -H "Content-Type: application/json" -d '{"agent": "billing_agent"}'
+
+# 3. Open the report, or check the record hasn't been altered (run_id from step 2)
+open http://localhost:8001/api/v1/investigations/<run_id>/report/
+curl localhost:8001/api/v1/investigations/<run_id>/verify/
+```
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/v1/logs/import/` | Upload a CSV / JSON / JSON-lines file as `file`, or send `{"records": [...]}`. Options: `agent_name`, `map`, `shift_to_now`, `dry_run`, `format`, `clear`. The response says which investigation to run next. |
+| `POST /api/v1/spans/ingest/`, `/spans/ingest/batch/` | Send steps live (what the Python SDK does for you) |
+| `POST /api/v1/investigations/` | `{"agent": "...", "minutes": 60}`. Runs the investigation and returns the verdict, claims and steps |
+| `GET /api/v1/investigations/` | Recent investigations (`?agent=` to filter) |
+| `GET /api/v1/investigations/<run_id>/` | One investigation (`?ledger=1` adds the hash-chained ledger) |
+| `GET /api/v1/investigations/<run_id>/report/` | The one-page HTML report |
+| `GET /api/v1/investigations/<run_id>/verify/` | Integrity check: `{"ok": true, "entries": 8, ...}` |
+| `GET /api/v1/agents/` | Agent runs and their steps |
+
+**Access:** with no API keys configured (local use), the API is open. Once a key exists, or `AGENTGUARD_API_KEY` is set, every call needs `Authorization: Api-Key ag_…` with the right scope: `spans:write` to send or import, `investigations:run` to investigate, `agents:read` to read. Create a key with `python manage.py create_sdk_key --name tester --scopes spans:write,agents:read,investigations:run`. **Before putting the API on a public address, create a key**, or anyone who finds it can read and write your data.
+
+Investigations read this backend's database by default; set `AGENTGUARD_STORE=splunk` to investigate Splunk instead. They run synchronously, which takes a few seconds at investigation scale.
+
 ## Why AgentGuard (vs Langfuse, LangSmith, Datadog…)
 
 Langfuse, LangSmith and APM tools are good at **showing** you traces: dashboards, prompt management, datasets, LLM-as-judge evals. When something breaks, a person still reads the traces and decides what went wrong — or asks an LLM, which will give a confident answer whether or not it is right.

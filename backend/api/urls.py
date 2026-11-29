@@ -13,6 +13,13 @@ from .agent_views import SpanIngestView, SpanIngestBatchView, AgentRunViewSet
 from .alert_views import AlertWebhookView
 from .auth_views import SDKKeyListCreateView, SDKKeyRevokeView
 from .health_views import HealthView
+from .investigation_views import (
+    InvestigationDetailView,
+    InvestigationListCreateView,
+    InvestigationReportView,
+    InvestigationVerifyView,
+    LogImportView,
+)
 
 # Use DRF Default Router to register ViewSets
 router = DefaultRouter()
@@ -32,6 +39,12 @@ urlpatterns = [
     # AgentGuard span ingest (SDK backend exporter)
     path('spans/ingest/', SpanIngestView.as_view(), name='span-ingest'),
     path('spans/ingest/batch/', SpanIngestBatchView.as_view(), name='span-ingest-batch'),
+    # Seer investigations + log import
+    path('investigations/', InvestigationListCreateView.as_view(), name='investigations'),
+    path('investigations/<uuid:run_id>/', InvestigationDetailView.as_view(), name='investigation-detail'),
+    path('investigations/<uuid:run_id>/report/', InvestigationReportView.as_view(), name='investigation-report'),
+    path('investigations/<uuid:run_id>/verify/', InvestigationVerifyView.as_view(), name='investigation-verify'),
+    path('logs/import/', LogImportView.as_view(), name='logs-import'),
     # Splunk alert webhook
     path('alerts/webhook/', AlertWebhookView.as_view(), name='alert-webhook'),
     # Legacy PromptOps (deprecated — kept for reference; use AgentGuard spans)
