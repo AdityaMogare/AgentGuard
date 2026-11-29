@@ -122,7 +122,7 @@ curl localhost:8001/api/v1/investigations/<run_id>/verify/
 | `GET /api/v1/investigations/<run_id>/verify/` | Integrity check: `{"ok": true, "entries": 8, ...}` |
 | `GET /api/v1/agents/` | Agent runs and their steps |
 
-**Access:** with no API keys configured (local use), the API is open. Once a key exists, or `AGENTGUARD_API_KEY` is set, every call needs `Authorization: Api-Key ag_…` with the right scope: `spans:write` to send or import, `investigations:run` to investigate, `agents:read` to read. Create a key with `python manage.py create_sdk_key --name tester --scopes spans:write,agents:read,investigations:run`. **Before putting the API on a public address, create a key**, or anyone who finds it can read and write your data.
+**Access:** `DEBUG=1` is local mode: the API is open until a key exists. `DEBUG=0` is production: every call needs `Authorization: Api-Key …` with the right scope (`spans:write` to send or import, `investigations:run` to investigate, `agents:read` to read), and the server refuses to start without a real `DJANGO_SECRET_KEY`. Set `AGENTGUARD_API_KEY` for a master key, or create scoped keys with `python manage.py create_sdk_key --name tester --scopes spans:write,agents:read,investigations:run`. See **Deploy** below.
 
 Investigations read this backend's database by default; set `AGENTGUARD_STORE=splunk` to investigate Splunk instead. They run synchronously, which takes a few seconds at investigation scale.
 
@@ -184,6 +184,26 @@ docker compose run --rm demo
 
 - API: http://localhost:8001/api/v1/agents/
 - Full guide: [DOCKER.md](DOCKER.md)
+- The example `.env` sets `DEBUG=1` (local only). Without a `.env`, the API starts in production mode and asks for a secret key.
+
+## Deploy (so others can use the API)
+
+The Docker image is the deployable unit: it runs gunicorn on port 8001, applies migrations on start, and **defaults to production mode**. Production mode refuses to start on a placeholder secret, requires an API key on every request, and shows no debug pages.
+
+| Variable | Value |
+|---|---|
+| `DJANGO_SECRET_KEY` | random, at least 32 characters (required) |
+| `AGENTGUARD_API_KEY` | random master key, all scopes (or create scoped keys after deploying) |
+| `DATABASE_URL` | your Postgres URL (without it, data is lost on redeploy) |
+| `SPLUNK_MOCK` | `0` |
+
+Generate random values with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. Health check: `GET /api/v1/health/` (shows `"auth_required": true`).
+
+- **Render / Railway / Fly.io:** new web service from this repo using the Dockerfile, port `8001`, a managed Postgres, and the variables above.
+- **Your own server:** put the variables in `.env` with `DEBUG=0`, run `docker compose up --build -d`, and put Caddy or nginx in front for HTTPS.
+- **Quick demo from your laptop:** the same `.env` with `DEBUG=0`, then `cloudflared tunnel --url http://localhost:8001` (`brew install cloudflared`).
+
+Testers send `-H "Authorization: Api-Key <key>"`. Uploaded logs are stored in your database, so agree with the people sharing data on how long you keep it.
 
 ## Quick start (local Python)
 
