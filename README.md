@@ -10,17 +10,89 @@ Install the SDK from GitHub (not published on PyPI yet):
 pip install "git+https://github.com/AdityaMogare/AgentGuard.git#subdirectory=sdk"
 ```
 
-## See it in 10 minutes
+## Run it: every command, in order
+
+Needs Python 3.10+ (or only Docker for part B). Run everything from the repo root.
+
+### A. The guided walkthrough (no Docker, no Splunk, no keys)
 
 ```bash
 git clone https://github.com/AdityaMogare/AgentGuard.git && cd AgentGuard
-make setup            # creates ./venv with Python >= 3.10 and installs everything (once)
-make demo-step        # guided walkthrough: failure → evidence chain → checked explanation → verified fix
+make setup        # once: creates ./venv and installs backend, SDK and demo deps
+make demo-step    # the walkthrough, pausing after each act (press Enter)
+make demo         # same, without pauses (use it to check everything works)
 ```
 
-Docker only, no Python needed: `docker compose run --rm walkthrough` (acts 1–6).
+It uses its own SQLite database in `.agentguard/walkthrough/`, so it never touches your other data. Each act prints the real command it runs.
 
-What each act shows: [WALKTHROUGH.md](WALKTHROUGH.md).
+| Act | What it does | What you should see |
+|---|---|---|
+| 1. Healthy baseline | A demo RAG agent (search → LLM → tool), traced by the SDK, runs 20 times | `20 runs, 0 failed`, `Ingested 80 spans` |
+| 2. Inject a failure | Search ranks an old policy doc (v1) above the current one (v2); the tool rejects the LLM's answer | `20 runs, 20 failed` |
+| 3. Investigate | detect → localize → correlate → analyze → audit → remediate → publish | `REGRESSION`, cause traced to `kb/disk-policy@v1`, 9 claims all `supported` |
+| 4. Is the record intact? | Verifies the hash-chained ledger, then a copy with one word edited | `ok=True`, then `ok=False … hash mismatch at 0` |
+| 5. Is the explanation accurate? | Re-checks the explanation, tries a wrong one, runs the accuracy eval | wrong one `REJECTED`; `62/62` caught, `10/10` kept, `5/5` root causes |
+| 6. See it | Writes the one-page HTML report | `.agentguard/walkthrough/report.html` |
+| 7. Fix and confirm | Applies the fix on a branch in a temporary clone, re-runs the failure | `5/5 failing → 0/5` (skipped without git) |
+
+Afterwards:
+
+```bash
+open .agentguard/walkthrough/report.html                                        # the report
+venv/bin/python -m seer verify .agentguard/walkthrough/ledger.jsonl            # ok: true
+venv/bin/python -m seer verify .agentguard/walkthrough/ledger.tampered.jsonl   # ok: false, names the edited step
+```
+
+The failure rate is per step, not per run: each failed run marks two steps as failed (the tool and the agent's top-level step).
+
+### B. Your own data, over the HTTP API (Docker)
+
+```bash
+cp .env.docker.example .env      # once: DEBUG=1, local mode. Without .env the API runs in
+                                 # production mode and refuses to start without a secret key
+docker compose up -d             # Postgres + Redis + API on http://localhost:8001
+curl -s localhost:8001/api/v1/health/          # "status": "ok"
+```
+
+Import logs from an agent that doesn't use AgentGuard (`clear=true` wipes earlier steps; `shift_to_now` moves old timestamps so the newest is now):
+
+```bash
+head -5 fixtures/import_samples/billing_agent.csv                     # their columns, their names
+curl -s -w '\nHTTP %{http_code}\n' -X POST http://localhost:8001/api/v1/logs/import/ \
+  -F file=@fixtures/import_samples/billing_agent.csv -F agent_name=billing_agent \
+  -F map=trace_id=session,span_id=step_no,tool_name=step,status=outcome,timestamp=started_at,error_type=err \
+  -F shift_to_now=true -F clear=true
+```
+
+Expect `HTTP 201` with `"records":80,"spans":120,"runs":40,"failing_steps":10`. `HTTP 000` means the API isn't up yet.
+
+Investigate, then open and verify the result:
+
+```bash
+curl -s -X POST http://localhost:8001/api/v1/investigations/ -H 'Content-Type: application/json' \
+  -d '{"agent":"billing_agent","minutes":60}' | python3 -c 'import sys,json;d=json.load(sys.stdin);v=d["verdict"];print(d["status"],"-",d["root_cause"]);print("Fix:",v["recommendation"]);print("Claims:",v["claim_summary"]);print("Report: http://localhost:8001"+d["report_url"])'
+
+# newest investigation's report, and its integrity check
+open "http://localhost:8001$(curl -s 'http://localhost:8001/api/v1/investigations/?limit=1' | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["report_url"])')"
+curl -s "http://localhost:8001$(curl -s 'http://localhost:8001/api/v1/investigations/?limit=1' | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["verify_url"])')"
+```
+
+Expect `REGRESSION - … TimeoutError in tool 'payments.charge_card'`, claims `5 supported, 0 contradicted`, and `"ok":true`.
+
+- In zsh, quote any URL containing `?`. `<run_id>` in the docs is a placeholder: paste a real ID.
+- Data falls out of a 60-minute window an hour after import. Re-import, or pass `"minutes": 1440`.
+- Imported logs get a recommendation, not a code fix: they don't record which code ran.
+
+### C. Tests and accuracy
+
+```bash
+make eval     # accuracy only, seconds: 62 planted wrong explanations, 10 correct ones, 5 root causes
+make test     # every test suite + the eval (~1 minute; what CI runs)
+```
+
+`make eval` grid: columns are 5 scenarios, rows are the correct explanation, a reworded one (must be accepted) and 14 kinds of planted mistake (must be rejected). These are synthetic scenarios written for this repo: they show the checker works, not that it generalizes.
+
+Docker only, no Python: `docker compose run --rm walkthrough` (acts 1–6). More on each act: [WALKTHROUGH.md](WALKTHROUGH.md).
 
 ## Use it in your own agent
 
@@ -70,6 +142,97 @@ open report.html
 You get the root cause, every claim with the span it cites and whether it checked out, the evidence chain (tool ← LLM ← retrieval), and a proposed fix when the evidence points at code.
 
 Already using something else? Spans can go to **Splunk** (`SPLUNK_HEC_URL`, `SPLUNK_HEC_TOKEN`, then `AGENTGUARD_STORE=splunk`) or to **Langfuse / Jaeger / Tempo** over OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`), at the same time. Claude can query it through the MCP server (`python mcp_server/server.py`).
+
+## Make it yours: what to change
+
+**Demo-only, ignore or replace:** `demo/agents/` (scripted agents), `fixtures/scenarios/` and `fixtures/build_scenarios.py` (the 5 hand-built cases behind the eval numbers), `scripts/walkthrough.py`. Everything else (SDK, backend, `tracestore/`, `seer/`) is generic.
+
+### In your agent code (the SDK)
+
+**1. Point the SDK at your backend** once at startup. Or set `AGENTGUARD_BACKEND_URL` and `AGENTGUARD_API_KEY` in the environment.
+
+```python
+agentguard.configure(
+    backend_url="https://agentguard.yourco.internal",
+    api_key=os.environ["AGENTGUARD_API_KEY"],   # needs the spans:write scope
+    enable_splunk=False,                         # True + SPLUNK_HEC_URL/TOKEN to also send to Splunk
+    otlp_endpoint=None,                          # e.g. "http://otel-collector:4318" for Langfuse/Jaeger/Tempo
+)
+```
+
+**2. Wrap the entry point of each run** with `@trace_agent`. Every decorated call inside it lands in the same trace.
+
+```python
+@trace_agent(agent_name="billing_agent")
+def handle_ticket(ticket): ...
+```
+
+No decorator on the entry point? `run_agent("billing_agent", handle_ticket, ticket)` does the same.
+
+**3. Make failures raise.** A step is marked failed only if the function raises. Returning an error object looks like success, so the investigation will see nothing.
+
+```python
+@trace_tool("payments.charge_card")
+def charge(card, amount):
+    r = gateway.charge(card, amount)
+    if not r.ok:
+        raise PaymentDeclined(r.reason)   # recorded as FAILED, error_type=PaymentDeclined
+    return r                              # don't `return {"error": ...}`
+```
+
+Raise `TimeoutError` (or a subclass) for timeouts, so they're recorded as `TIMEOUT`.
+
+**4. Return documents in the expected shape** from retrieval. This is what lets it trace a failure back to an outdated document.
+
+```python
+@trace_retrieval("kb.search")
+def search(query, top_k=5):
+    hits = index.query(query, top_k)
+    return [{"doc_id": h.id, "version": h.version, "score": h.score, "text": h.text} for h in hits]
+```
+
+`id`, `snippet` and `content` are accepted as alternatives. Without `version`, stale-document findings can't be made.
+
+**5. Name the LLM arguments `prompt` (or `messages`) and `context`**, and pass the retrieved docs as `context`. That records which documents the model saw.
+
+```python
+@trace_llm(model="claude-sonnet-5-5")
+def answer(prompt, context):
+    text = llm.generate(prompt, context)
+    return {"completion": text, "finish_reason": "stop"}   # or just return the string
+```
+
+**6. Strip sensitive data before it leaves the process.** Spans include inputs, outputs and prompts. Return `None` to drop a span.
+
+```python
+def redact(event):
+    event["input"] = "[redacted]"
+    return event
+
+agentguard.configure(backend_url=..., redact=redact)
+```
+
+**Limits to know:** decorators wrap synchronous functions only (`async def` isn't supported yet). Python only. Spans queue in memory (10,000) and are sent in the background. If the queue fills, new spans are dropped with a warning.
+
+### Outside your code
+
+| What | Where | Default |
+|---|---|---|
+| Where investigations read from | `AGENTGUARD_STORE` = `postgres` (the backend's DB, any `DATABASE_URL`), `splunk`, `fixture` | API: `postgres` |
+| Time window | `--minutes` (CLI) or `"minutes"` (API) | 60 |
+| When to start investigating | `failure_rate_threshold` in `seer/fsm.py` | 10% of steps failing |
+| REGRESSION / DEGRADING cutoffs | `classify_verdict` in `seer/correlate.py` | 5% failure rate; p95 latency 1.5× a 100 ms baseline |
+| Latency anomaly | `ANOMALY_RATIO` in `tracestore/rows.py` | a 5-minute bucket over 2× the median |
+| Transient vs validation errors (which fix is proposed) | `TRANSIENT`, `VALIDATION` in `seer/fixes.py` | built-in Python error names |
+| Your own failure cases in the eval | add a scenario to `fixtures/build_scenarios.py`, then `make scenarios && make eval` | the 5 demo scenarios |
+| A new kind of root cause | `seer/chain.py` (detect it), `seer/verdict.py` (claims), `seer/fixes.py` (fix) | stale document + failing-step chain |
+
+Then investigate your agent:
+
+```bash
+AGENTGUARD_STORE=postgres venv/bin/python -m seer investigate --agent billing_agent --minutes 120 --no-hec --report report.html
+# add --apply --verify-fix to commit the proposed fix on a branch and re-run the failure before/after
+```
 
 ## Run it on logs from another system
 
