@@ -20,14 +20,31 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-7g&&^p=atyu-m&@44nh8m^vr92*z95k#)(w!74x$@(cwd2!z!(",
-)
-
-# SECURITY WARNING: don't run with debug turned on in production!
+# DEBUG=1 is local mode: debug pages, and the API stays open until a key exists.
+# DEBUG=0 is production: a real secret key and API credentials are required.
+# The Docker server (`entrypoint.sh api`) defaults to production.
 DEBUG = os.environ.get("DEBUG", "1").strip() in ("1", "true", "True", "yes")
+# Read now: Django's test runner later forces DEBUG=False, which must not turn
+# local mode into production (or the reverse).
+AGENTGUARD_LOCAL_MODE = DEBUG
+
+_DEV_SECRET_KEY = "django-insecure-7g&&^p=atyu-m&@44nh8m^vr92*z95k#)(w!74x$@(cwd2!z!("
+# Values shipped in this repo's examples; never acceptable outside local mode.
+_PLACEHOLDER_SECRET_KEYS = {
+    _DEV_SECRET_KEY,
+    "change-me-in-production",
+    "change-me-for-shared-deployments",
+}
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip() or _DEV_SECRET_KEY
+if not DEBUG and (SECRET_KEY in _PLACEHOLDER_SECRET_KEYS or len(SECRET_KEY) < 32):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "DEBUG=0 (production) needs DJANGO_SECRET_KEY set to a random value of at least "
+        "32 characters, not a placeholder. Generate one with: "
+        "python3 -c \"import secrets; print(secrets.token_urlsafe(48))\" "
+        "(or set DEBUG=1 for local-only use)."
+    )
 
 ALLOWED_HOSTS = ["*"]
 
@@ -189,10 +206,10 @@ REST_FRAMEWORK = {
         "api.authentication.JWTAuthentication",
         "api.authentication.SDKKeyAuthentication",
     ],
-    # Keep AllowAny by default so legacy PromptOps endpoints stay open;
-    # AgentGuard views set explicit permission_classes.
+    # Legacy PromptOps endpoints: open in local mode, credentials in production.
+    # AgentGuard views set explicit, scoped permission_classes.
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.AllowAny",
+        "api.permissions.OpenLocallyOrAuthenticated",
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,

@@ -29,12 +29,38 @@ connection.ensure_connection()
   exit 1
 }
 
+check_settings() {
+  # Fail fast with the real reason (e.g. a placeholder secret key in production);
+  # wait_for_db hides errors while it retries.
+  if ! python -c "
+import os, django
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'promptops_backend.settings')
+django.setup()
+" 2>/tmp/settings_error; then
+    echo "AgentGuard API cannot start:" >&2
+    tail -n 1 /tmp/settings_error >&2
+    exit 1
+  fi
+}
+
 run_migrate() {
   python manage.py migrate --noinput
 }
 
 case "${1:-api}" in
   api)
+    # The server is production unless DEBUG=1 is set explicitly (local use).
+    export DEBUG="${DEBUG:-0}"
+    case "$DEBUG" in
+      1|true|True|yes)
+        echo "AgentGuard API in LOCAL mode (DEBUG=1): open until an API key exists. Do not expose it publicly." ;;
+      *)
+        if [ -z "${AGENTGUARD_API_KEY:-}" ]; then
+          echo "Production mode: every request needs an API key. Set AGENTGUARD_API_KEY, or create one with:"
+          echo "  docker compose exec api python manage.py create_sdk_key --name tester --scopes spans:write,agents:read,investigations:run"
+        fi ;;
+    esac
+    check_settings
     wait_for_db
     run_migrate
     echo "Starting AgentGuard API on :8001"

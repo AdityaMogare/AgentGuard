@@ -8,6 +8,8 @@ from django.db import connection
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .permissions import auth_required
+
 
 class HealthView(APIView):
     """Unauthenticated liveness/readiness for load balancers and compose."""
@@ -50,6 +52,7 @@ class HealthView(APIView):
             "queue": {"spans_depth": queue_depth},
             "async_span_ingest": bool(getattr(settings, "ASYNC_SPAN_INGEST", False)),
             "debug": settings.DEBUG,
+            "auth_required": auth_required(),
         }
         code = 200 if db_ok else 503
         return Response(payload, status=code)

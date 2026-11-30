@@ -122,30 +122,32 @@ curl localhost:8001/api/v1/investigations/<run_id>/verify/
 | `GET /api/v1/investigations/<run_id>/verify/` | Integrity check: `{"ok": true, "entries": 8, ...}` |
 | `GET /api/v1/agents/` | Agent runs and their steps |
 
-**Access:** with no API keys configured (local use), the API is open. Once a key exists, or `AGENTGUARD_API_KEY` is set, every call needs `Authorization: Api-Key ag_…` with the right scope: `spans:write` to send or import, `investigations:run` to investigate, `agents:read` to read. Create a key with `python manage.py create_sdk_key --name tester --scopes spans:write,agents:read,investigations:run`. **Before putting the API on a public address, create a key**, or anyone who finds it can read and write your data.
+**Access:** `DEBUG=1` is local mode: the API is open until a key exists. `DEBUG=0` is production: every call needs `Authorization: Api-Key …` with the right scope (`spans:write` to send or import, `investigations:run` to investigate, `agents:read` to read), and the server refuses to start without a real `DJANGO_SECRET_KEY`. Set `AGENTGUARD_API_KEY` for a master key, or create scoped keys with `python manage.py create_sdk_key --name tester --scopes spans:write,agents:read,investigations:run`. See **Deploy** below.
 
 Investigations read this backend's database by default; set `AGENTGUARD_STORE=splunk` to investigate Splunk instead. They run synchronously, which takes a few seconds at investigation scale.
 
 ## Why AgentGuard (vs Langfuse, LangSmith, Datadog…)
 
-Langfuse, LangSmith and APM tools are good at **showing** you traces: dashboards, prompt management, datasets, LLM-as-judge evals. When something breaks, a person still reads the traces and decides what went wrong — or asks an LLM, which will give a confident answer whether or not it is right.
+Langfuse, LangSmith and APM tools are good at **recording and showing** agent traces: dashboards, prompt management, datasets, LLM-as-judge evals. Some platforms (Datadog, Galileo and Arize, for example) now also surface automated root-cause insights with supporting evidence, at a scale and with a UI this project doesn't have.
 
-AgentGuard focuses on the step after that: **explaining the failure in a way you can verify.**
+AgentGuard explores a narrower idea: **make the explanation itself checkable.** Every statement in a verdict is a claim that cites one recorded step, code checks each claim against that step, and the whole investigation is kept in a tamper-evident record.
 
-| | Trace viewers (Langfuse, LangSmith, APM) | AgentGuard |
+| | Trace and observability platforms | AgentGuard |
 |---|---|---|
-| Record agent steps | ✅ | ✅ (and can export to them over OTLP) |
-| Root cause | You read the traces | Follows the evidence chain: failing tool ← LLM call ← retrieved documents (with versions) |
-| Explanation | Free text, or none | A list of claims, each citing one span or query result |
-| Is the explanation correct? | LLM-as-judge, if configured | Every claim checked against the evidence it cites, by code, not by another LLM; prose can't mention anything the claims don't establish |
-| Measured accuracy | — | 62/62 planted wrong explanations caught, 10/10 correct ones kept, 5/5 root causes right (`make eval`) |
-| Audit trail | Logs | Hash-chained ledger; editing one word is detected (`seer.verify`) |
-| Fix | — | Targets the code where the failure started, applies it on a branch, re-runs the failure to confirm (5/5 failing → 0/5) |
+| Record agent steps | ✅ with a hosted or self-hosted UI | ✅ no trace UI; can export to them over OTLP |
+| Root cause | You read the traces; some platforms suggest causes with supporting evidence | Follows the evidence chain: failing tool ← LLM call ← retrieved documents (with versions) |
+| Explanation | Free text, insight summaries, or none | A list of claims, each citing one span or query result |
+| Is the explanation checked? | LLM-as-judge if configured; we haven't seen per-claim checking documented | Every claim checked against the evidence it cites, by code; the prose can't mention anything the claims don't establish |
+| Measured accuracy | Varies by product | On 5 synthetic scenarios written for this repo: 62/62 planted wrong explanations caught, 10/10 correct ones kept, 5/5 root causes right (`make eval`). Not yet measured on production agents |
+| Audit trail | Logs | Hash-chained ledger; editing one word is detected (`seer.verify`). Tamper-evident, not tamper-proof: also keep the ledger head somewhere else |
+| Fix | Suggested in some products | Targets the code where the failure started, applies it on a branch, re-runs the failure to confirm (5/5 failing → 0/5 in the demo) |
 | Needs an LLM or SaaS | Usually | No. Deterministic by default; an LLM (Anthropic or OpenAI) can optionally write the prose and is checked like everything else |
 
-**What's new:** explanations as cited, machine-checked claims; root cause traced through retrieval and LLM context, not just the step that threw; a tamper-evident record of the investigation; and fixes that are verified, not just suggested.
+This comparison is our reading of public product descriptions as of November 2026. These products change quickly, so check current docs before relying on it.
 
-**When to use something else (or alongside):** AgentGuard is Python-only, alpha, and instrumented with decorators (no automatic LangChain/LlamaIndex/OpenAI instrumentation yet). It has no prompt management, playground or hosted UI. Its root-cause analysis recognizes failing tools, error and latency spikes, timeouts, and stale or outdated retrieved documents. If you mainly need a trace UI and prompt tooling, use Langfuse or LangSmith, and send AgentGuard's spans there over OTLP.
+**What's different:** explanations as cited, machine-checked claims; root cause traced through retrieval and LLM context, not just the step that threw; a tamper-evident record of the investigation; and fixes proven by re-running the failure.
+
+**Limits, and when to use something else (or alongside):** AgentGuard is a Python-only alpha, instrumented with decorators (no automatic LangChain/LlamaIndex/OpenAI instrumentation yet). It has no trace UI, prompt management or playground. Its root-cause analysis recognizes a fixed set of patterns: failing tools, error and latency spikes, timeouts, and stale or outdated retrieved documents. A wrong answer that raises no error looks like success to it. Investigations run synchronously over a recent window. If you mainly need a trace UI and prompt tooling, use Langfuse or LangSmith and send AgentGuard's spans there over OTLP.
 
 ## Architecture
 
@@ -184,6 +186,26 @@ docker compose run --rm demo
 
 - API: http://localhost:8001/api/v1/agents/
 - Full guide: [DOCKER.md](DOCKER.md)
+- The example `.env` sets `DEBUG=1` (local only). Without a `.env`, the API starts in production mode and asks for a secret key.
+
+## Deploy (so others can use the API)
+
+The Docker image is the deployable unit: it runs gunicorn on port 8001, applies migrations on start, and **defaults to production mode**. Production mode refuses to start on a placeholder secret, requires an API key on every request, and shows no debug pages.
+
+| Variable | Value |
+|---|---|
+| `DJANGO_SECRET_KEY` | random, at least 32 characters (required) |
+| `AGENTGUARD_API_KEY` | random master key, all scopes (or create scoped keys after deploying) |
+| `DATABASE_URL` | your Postgres URL (without it, data is lost on redeploy) |
+| `SPLUNK_MOCK` | `0` |
+
+Generate random values with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. Health check: `GET /api/v1/health/` (shows `"auth_required": true`).
+
+- **Render / Railway / Fly.io:** new web service from this repo using the Dockerfile, port `8001`, a managed Postgres, and the variables above.
+- **Your own server:** put the variables in `.env` with `DEBUG=0`, run `docker compose up --build -d`, and put Caddy or nginx in front for HTTPS.
+- **Quick demo from your laptop:** the same `.env` with `DEBUG=0`, then `cloudflared tunnel --url http://localhost:8001` (`brew install cloudflared`).
+
+Testers send `-H "Authorization: Api-Key <key>"`. Uploaded logs are stored in your database, so agree with the people sharing data on how long you keep it.
 
 ## Quick start (local Python)
 
